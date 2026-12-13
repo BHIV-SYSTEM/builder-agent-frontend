@@ -1,3 +1,41 @@
+# Review packet - frontend - 13 December 2026: Stage 2 part 1b (document jobs: Read, Convert to Markdown, OCR, Brief as PDF, Editor document actions)
+
+**Overall status: PARTIAL**, not an accepted delivery. On `feat/governed-coding-runtime`, on top of `adc2f21` (part 1a, merged into `main` as `4aaf424` by PR #7). Contract: `.scratch/plan-2026-12-10/impl/CONTRACT_STAGE2_PART1_DOCUMENTS.md`, step 1b. Decisions C1-C4, E1-E9 and G23-G36 are in `docs/DOCUMENT_TOOLS.md`.
+
+**What it adds:**
+- **`services/documents.ts`:** runtime, jobs, cancel and generate. It also adds `getManifest` and `readArtifact`. Request keys follow the uploads' rules through `requestTickets.ts`.
+- **One job poller:** every 1.5 s, backing off after failures to at most 15 s. It stops on a final status and on unmount.
+- **Exact status texts.** "Running in the offline test double" and "Done (offline test double)" appear whenever the backend's double ran (C1). No job state is ever green.
+- **Labels:** the RapidOCR label appears only on real container OCR text (C2), and the double's outputs say they are fixed test text.
+- **Brief as PDF:** generated from the task brief with no scope (C3), with the revision in its request identity. While the container is unreachable it is disabled with the server's reason and a "Check again" button.
+- **The Documents tab:**
+  - a Pages column;
+  - Read, Convert to Markdown and OCR, by file type;
+  - an inline plain-text reader: manifest, parts, Next part, anchors and the token estimate;
+  - Cancel, and a type filter.
+  - Job progress survives a tab switch.
+- **The Editor's document actions:**
+  - Export as PDF, DOCX or HTML of the editor text.
+  - Import document converts a PDF or DOCX, shows the result in a confirm dialog, and adds it as a project file. It never discards unsaved edits. Afterwards Builder deletes the upload and its Markdown.
+- **Commands:** `/docx`, `/pdf`, `/ocr` and `/html` run in the browser and send no prompt (D1).
+- **Editor fix:** the CodeMirror file sync is no longer an edit, and it stays out of the undo history.
+
+**Review:** the independent review's frontend findings were 1 major and 13 minor or nit, all confirmed and fixed (G23-G36). The major one was R4-01: text typed during an import could be lost when the imported file opened. Unit tests in the node environment cover the new job-control rules (`jobControl.ts`), with no new npm package. The backend findings are in that repository's packet.
+
+**Verification:**
+- `tsc` clean; vitest **649 passed** (35 files); `npm run build` passed; standards gate P1 passed.
+- `npm run test:browser`: **86 checks passed**. They cover:
+  - AT-WS7-10, by keyboard;
+  - Cancel on a running job, using a slow double;
+  - typing during an import;
+  - AT-WS7-17 with the container unavailable.
+- `npm run test:browser:daily`: **8 checks passed**.
+- Both runs (13 Dec, 10:36Z and 10:37Z) used the backend tree committed alongside this one, with its labelled offline document double; no document container ran in them. The real container ran in the backend's opt-in tests (see that packet).
+
+**Not run:** hosted CI, a screen-reader pass, and human acceptance. Hooks and effects have no unit tests, because jsdom was not added.
+
+---
+
 # Review packet - frontend - 13 December 2026: Stage 2 part 1a (Documents tab, Brief as DOCX and Packet as HTML)
 
 **Overall status: PARTIAL**, not an accepted delivery. On `feat/governed-coding-runtime`, on top of `31b76f0` (same tree as `main` `6aa2478`). Contract: `.scratch/plan-2026-12-10/impl/CONTRACT_STAGE2_PART1_DOCUMENTS.md`, step 1a.

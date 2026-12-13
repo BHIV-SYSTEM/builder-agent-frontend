@@ -1,7 +1,9 @@
 // WS7 step 1a, frontend (Stage 2 part 1 contract 7 and 10): uploadCheck's exact reasons, the
 // artifacts service (multipart upload over real HTTP, its request key, list, download, delete), the
-// task document exports, and static renders of ExportFormats and DocumentsPanel. No container, no
-// model and no browser here; the browser check is tests/documents_workflow.mjs (AT-WS7-17).
+// task document exports, and static renders of ExportFormats and DocumentsPanel (updated for step
+// 1b: Brief as PDF follows the runtime, rows have Pages). The step 1b jobs, reader, Editor actions
+// and commands are in src/documentJobs.test.tsx. No container, no model and no browser here; the
+// browser checks are tests/documents_workflow.mjs (AT-WS7-10, AT-WS7-17).
 import { createServer, type IncomingHttpHeaders, type Server } from 'node:http';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -20,7 +22,7 @@ import {
 } from './services/artifacts';
 import { safeDownloadName } from './services/saveFile';
 import { taskExportFileName, tasksApi } from './services/tasks';
-import { BRIEF_PDF_REASON, ExportFormats } from './components/docs/ExportFormats';
+import { ExportFormats } from './components/docs/ExportFormats';
 import {
   ARCHIVED_NOTE,
   CANDIDATE_NOTE,
@@ -338,19 +340,21 @@ describe('task document exports (contract 5.3)', () => {
 });
 
 describe('ExportFormats (static render)', () => {
+  // Before GET /documents/runtime answers (never, in a static render).
   const html = renderToStaticMarkup(<ExportFormats taskId="task-1" />);
 
-  it('shows Brief as DOCX and Packet as HTML, then Brief as PDF disabled with its reason beside it', () => {
+  it('shows Brief as DOCX and Packet as HTML, then Brief as PDF, which waits for the runtime check', () => {
     const labels = [...html.matchAll(/<button[^>]*>(?:<span[^>]*>.*?<\/span>)?([^<]+)<\/button>/g)].map((match) => match[1]);
     expect(labels).toEqual(['Brief as DOCX', 'Packet as HTML', 'Brief as PDF']);
     expect(html).toMatch(/<button[^>]*id="export-brief-docx"[^>]*>/);
     expect(html).not.toMatch(/<button[^>]*disabled=""[^>]*id="export-brief-docx"/);
     expect(html).not.toMatch(/<button[^>]*disabled=""[^>]*id="export-packet-html"/);
-    expect(html).toMatch(/<button[^>]*disabled=""[^>]*aria-describedby="brief-pdf-reason"[^>]*>Brief as PDF<\/button>/);
+    expect(html).toMatch(/<button[^>]*disabled=""[^>]*id="export-brief-pdf"[^>]*aria-describedby="brief-pdf-reason"[^>]*>/);
     expect(html).toContain(
-      '<span id="brief-pdf-reason" class="text-sm text-surface-400">Needs the document container (coming in the next step).</span>',
+      '<span id="brief-pdf-reason" class="text-sm text-surface-400">Checking whether the document container is available…</span>',
     );
-    expect(BRIEF_PDF_REASON).toBe('Needs the document container (coming in the next step).');
+    // The step 1a reason is gone.
+    expect(html).not.toContain('coming in the next step');
     expect(html).toContain('role="group" aria-label="Document formats"');
   });
 });
@@ -370,24 +374,24 @@ describe('DocumentsPanel (static render)', () => {
     expect(html).not.toMatch(/<input[^>]*tabindex="-1"[^>]*type="file"/);
     expect(text(html)).toContain('Drop a file here, or select this area to choose one.');
     expect(text(html)).toContain('PDF, DOCX, PNG, JPEG, TIFF or WebP, up to 25 MB.');
-    // Name, type, size and status for each document.
+    // Name, type, size, pages (a dash before a read) and status for each document.
     const rows = text(html);
-    expect(rows).toContain('site-survey.pdf Type PDF Size 12 KB Status Stored');
-    expect(rows).toContain('held.docx Type DOCX Size 3.0 MB Status Quarantined');
+    expect(rows).toContain('site-survey.pdf Type PDF Size 12 KB Pages — Status Stored');
+    expect(rows).toContain('held.docx Type DOCX Size 3.0 MB Pages — Status Quarantined');
     expect(html).toMatch(/<button[^>]*aria-label="Download site-survey.pdf"[^>]*>(?:<span[^>]*>.*?<\/span>)?Download<\/button>/);
     expect(html).toMatch(/<button[^>]*aria-label="Delete site-survey.pdf"[^>]*>(?:<span[^>]*>.*?<\/span>)?Delete<\/button>/);
-    // A file that is not stored cannot be downloaded; its status says why.
+    // A file that is not stored cannot be downloaded or read; its status says why.
     expect(html).toMatch(/<button[^>]*disabled=""[^>]*aria-label="Download held.docx" aria-describedby="document-status-art-0002"/);
+    expect(html).toMatch(/<button[^>]*disabled=""[^>]*aria-label="Read held.docx" aria-describedby="document-status-art-0002"/);
     expect(html).toMatch(/<dd id="document-status-art-0002" class="text-rose-300">Quarantined<\/dd>/);
-    // Step 1a: no container actions; one line says what needs the container. Never green.
-    for (const label of ['Read', 'Convert to Markdown', 'OCR']) expect(html).not.toContain(`>${label}</button>`);
+    // Step 1b: the container actions are listed by type; the intro says where they run. Never green.
     expect(text(html)).toContain(CONTAINER_NOTE);
-    expect(CONTAINER_NOTE).toContain('need the document container (coming in the next step).');
+    expect(CONTAINER_NOTE).not.toContain('coming in the next step');
     expect(html).not.toMatch(/emerald|green/);
     expect(html).not.toContain(READ_ONLY_NOTE.replace("'", '&#x27;'));
   });
 
-  it('shows a reader (a mentor) the list and Download only, and says who can change it', () => {
+  it('shows a reader (a mentor) the list and Download, no Delete, and says who can change it', () => {
     const html = renderToStaticMarkup(<DocumentsPanel taskId="task-1" canEdit={false} initialItems={items} />);
     expect(html).not.toContain('Upload document');
     expect(html).not.toContain('type="file"');
@@ -410,6 +414,7 @@ describe('DocumentsPanel (static render)', () => {
 
   it('says when no document is stored, and shows a candidate only a note', () => {
     expect(text(renderToStaticMarkup(<DocumentsPanel taskId="task-1" canEdit initialItems={[]} />))).toContain(EMPTY_TEXT);
+    // A candidate sees no filter, no rows and no reasons: only the note.
     const candidate = renderToStaticMarkup(<DocumentsPanel taskId="task-1" canEdit={false} candidate initialItems={items} />);
     expect(text(candidate).trim()).toBe(CANDIDATE_NOTE);
     // Before the first answer the list says it is loading.

@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Compartment, EditorState, type Extension } from '@codemirror/state';
+import { Annotation, Compartment, EditorState, Transaction, type Extension, type TransactionSpec } from '@codemirror/state';
 import { EditorView, keymap, lineNumbers, highlightActiveLineGutter, highlightSpecialChars } from '@codemirror/view';
 import { defaultKeymap, history, historyKeymap } from '@codemirror/commands';
 import { oneDark } from '@codemirror/theme-one-dark';
@@ -44,6 +44,28 @@ export function editorTheme(light: boolean): Extension {
 export const themeSwitch = (compartment: Compartment, light: boolean) => ({
   effects: compartment.reconfigure(editorTheme(light)),
 });
+
+/**
+ * Marks the transaction that loads the parent's `value` into an existing view (another file of the
+ * same language, or a refreshed file). It is not an edit by the person, so it is not reported
+ * through `onChange`: otherwise opening a file would read as "Unsaved changes".
+ */
+export const externalSync = Annotation.define<boolean>();
+
+/**
+ * The transaction that loads the parent's `value` over the editor's `current` text: marked as an
+ * external sync, and kept out of the undo history (Transaction.addToHistory false), so Ctrl+Z after
+ * opening another file never brings back the previous file's text.
+ */
+export const externalSyncSpec = (current: string, value: string): TransactionSpec => ({
+  changes: { from: 0, to: current.length, insert: value },
+  annotations: [externalSync.of(true), Transaction.addToHistory.of(false)],
+});
+
+/** Whether these transactions change the document by the person's own editing (not an external sync). */
+export const isUserEdit = (transactions: readonly Transaction[]) =>
+  transactions.some((transaction) => transaction.docChanged) &&
+  !transactions.some((transaction) => transaction.annotation(externalSync));
 
 export const CodeMirrorEditor: React.FC<CodeMirrorEditorProps> = ({
   value,
@@ -110,7 +132,7 @@ export const CodeMirrorEditor: React.FC<CodeMirrorEditorProps> = ({
         themeCompartment.of(editorTheme(light)),
         EditorView.editable.of(!readOnly),
         EditorView.updateListener.of((update) => {
-          if (update.docChanged && onChange) {
+          if (update.docChanged && onChange && isUserEdit(update.transactions)) {
             onChange(update.state.doc.toString());
           }
         }),
@@ -161,11 +183,7 @@ export const CodeMirrorEditor: React.FC<CodeMirrorEditorProps> = ({
   useEffect(() => {
     if (viewRef.current) {
       const currentValue = viewRef.current.state.doc.toString();
-      if (value !== currentValue) {
-        viewRef.current.dispatch({
-          changes: { from: 0, to: currentValue.length, insert: value },
-        });
-      }
+      if (value !== currentValue) viewRef.current.dispatch(externalSyncSpec(currentValue, value));
     }
   }, [value]);
 

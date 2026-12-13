@@ -1,4 +1,5 @@
 import { useEffect, useId, useMemo, useReducer, useRef, useState, type KeyboardEvent } from 'react';
+import { flushSync } from 'react-dom';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { ArrowLeft, Play } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
@@ -9,6 +10,14 @@ import { Modal } from '../common/Modal';
 import { dailyApi } from '../../services/daily';
 import { tasksApi } from '../../services/tasks';
 import { AimPreviewDialog } from '../daily/AimPreviewDialog';
+import {
+  DOCUMENT_PROMPT_NOTE,
+  documentCommandPlace,
+  isDocumentCommand,
+  runDocumentCommand,
+  useDocumentTarget,
+  type DocumentTargetKind,
+} from '../docs/documentCommands';
 import { COMMANDS_BUTTON_ID, isPaletteShortcut, onOpenCommandPalette } from './paletteEvents';
 import {
   argumentLabel,
@@ -17,6 +26,7 @@ import {
   filterCommands,
   readRecentCommands,
   reasonsText,
+  rememberCommand,
   withRecentFirst,
 } from './parse';
 import { useCommandList, type CommandListState } from './useCommandList';
@@ -193,21 +203,30 @@ export interface PaletteDetailProps {
   onTask: (taskId: string) => void;
   onRun: () => void;
   onBack: () => void;
+  /**
+   * The page that handles the document commands now (a task page or the Code Editor), or null:
+   * they are browser commands and cannot run where no page handles them.
+   */
+  documentTarget?: DocumentTargetKind | null;
 }
 
 /** One command: what it does, what it may change, why it is unavailable, its prompt and Run. */
-export function PaletteDetail({ idBase, command, context, prompt, needsTask, tasks, taskId, busy, message, onPrompt, onTask, onRun, onBack }: PaletteDetailProps) {
+export function PaletteDetail({ idBase, command, context, prompt, needsTask, tasks, taskId, busy, message, onPrompt, onTask, onRun, onBack, documentTarget = null }: PaletteDetailProps) {
   const reasons = reasonsText(command);
-  const runnable = command.available && command.handler !== 'ui' && (!needsTask || !!taskId);
-  const tooLong = prompt.trim().length > command.prompt_max;
+  // The document commands run in the browser, on the page that handles them; a prompt is never sent (D1).
+  const documentCommand = command.handler === 'ui' && isDocumentCommand(command.name);
+  const runnable = command.available && (documentCommand ? !!documentTarget : command.handler !== 'ui' && (!needsTask || !!taskId));
+  const tooLong = !documentCommand && prompt.trim().length > command.prompt_max;
   const reasonId = `${idBase}-run-reason`;
   const blocked = !command.available
     ? reasons || 'Not available here.'
-    : needsTask && !taskId
-      ? 'Choose the task to start.'
-      : tooLong
-        ? `The prompt can have at most ${command.prompt_max} characters.`
-        : '';
+    : documentCommand && !documentTarget
+      ? documentCommandPlace(command.name)
+      : needsTask && !taskId
+        ? 'Choose the task to start.'
+        : tooLong
+          ? `The prompt can have at most ${command.prompt_max} characters.`
+          : '';
   const daily = command.name === 'start' || command.name === 'stop';
   return (
     <div className="space-y-4" data-testid="palette-detail">
@@ -219,6 +238,7 @@ export function PaletteDetail({ idBase, command, context, prompt, needsTask, tas
         {command.permission_summary && <p className="text-sm text-surface-300">{command.permission_summary}</p>}
         <p className="text-sm text-surface-400">Runs for: {contextText(context)}.</p>
         {daily && <p className="text-sm font-medium text-surface-200">{ATTENDANCE_NOTE}</p>}
+        {documentCommand && <p className="text-sm font-medium text-surface-200">{DOCUMENT_PROMPT_NOTE}</p>}
       </div>
       {needsTask && (
         <div className="space-y-1.5">
@@ -277,7 +297,7 @@ export function PaletteDetail({ idBase, command, context, prompt, needsTask, tas
         </p>
       )}
       <div className="flex flex-wrap items-center gap-2">
-        {command.handler !== 'ui' && (
+        {(command.handler !== 'ui' || documentCommand) && (
           <Button
             loading={busy}
             disabled={!runnable || tooLong}
@@ -350,6 +370,7 @@ export function PaletteDialog({
 }) {
   const idBase = `palette-${useId().replace(/[^A-Za-z0-9_-]/g, '')}`;
   const state = useCommandList(context);
+  const documentTarget = useDocumentTarget();
   const [recent] = useState(readRecentCommands);
   const [query, setQuery] = useState(request.help ? '' : request.query);
   const [combo, dispatch] = useReducer(comboReducer, { ...CLOSED_COMBO, open: true });
@@ -447,6 +468,7 @@ export function PaletteDialog({
           onTask={setTaskId}
           onRun={() => onRun(command.name, prompt, needsTask ? { kind: 'task', id: taskId } : context)}
           onBack={() => setSelected(null)}
+          documentTarget={documentTarget}
         />
       ) : (
         <PaletteList
@@ -527,12 +549,20 @@ export function CommandPalette() {
           userId={user.id}
           busy={runner.busy !== null}
           message={runner.message}
-          onRun={(name, prompt, target) =>
+          onRun={(name, prompt, target) => {
+            if (isDocumentCommand(name)) {
+              // A browser command (D1): the palette closes first (its focus returns), then the page
+              // that handles it acts, so focus can move to that page's document tools. Nothing is sent.
+              flushSync(() => setRequest(null));
+              rememberCommand(name);
+              runDocumentCommand(name);
+              return;
+            }
             void runner.run(name, prompt, target).then((ok) => {
               // A started day continues in the AIM preview; a stopped day on Today.
               if (ok && (name === 'start' || name === 'stop')) setRequest(null);
-            })
-          }
+            });
+          }}
           onClose={() => setRequest(null)}
         />
       )}

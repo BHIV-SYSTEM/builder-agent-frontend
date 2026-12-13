@@ -49,6 +49,7 @@ import {
 } from './components/commands/TaskCommandBar';
 import { LOADING_REASON, listFailure, MISSING_REASON, type CommandListState } from './components/commands/useCommandList';
 import { ATTENDANCE_NOTE, invokeMessage, previewAgain, startPreviewOf } from './components/commands/useCommandRunner';
+import { DOCUMENT_PROMPT_NOTE, handleDocumentInput, registerDocumentTarget } from './components/docs/documentCommands';
 import { AppShell, pageTitleFor } from './components/layout/AppShell';
 import { Sidebar } from './components/layout/Sidebar';
 import { TopNav } from './components/layout/TopNav';
@@ -123,11 +124,13 @@ const COMMANDS: CommandInfo[] = [
   command({ name: 'hld', scope: 'project', unavailable_reasons: needs('WS6') }),
   command({ name: 'uiux', scope: 'session', side_effects: 'none', button: { label: 'UI/UX mode', placements: ['intake.agent_version', 'workspace.toolbar'] }, unavailable_reasons: needs('WS5') }),
   command({ name: 'backend', scope: 'session', side_effects: 'none', button: { label: 'Backend mode', placements: ['intake.agent_version', 'workspace.toolbar'] }, unavailable_reasons: needs('WS5') }),
+  // Stage 2 part 1b: browser commands behind the documents flag, with no registry button.
   ...['docx', 'pdf', 'ocr', 'html'].map((name) =>
-    command({ name, scope: 'project', button: { label: name.toUpperCase(), placements: ['handover.exports', 'editor.top_bar'] }, unavailable_reasons: needs('WS7') }),
+    command({ name, scope: 'project', owner_ws: 'WS7', handler: 'ui', busy: 'immediate', button: null, available: true, unavailable_reasons: [] }),
   ),
   command({ name: 'context', handler: 'ui', scope: 'session', busy: 'immediate', side_effects: 'none', unavailable_reasons: WS0 }),
 ];
+const DOCUMENTS_OFF = [{ code: 'feature_disabled', feature: 'documents', text: 'Document tools are switched off on this server.' }];
 const LIST: CommandList = { registry_sha256: 'r'.repeat(64), context: { kind: 'task', id: 'task-1' }, commands: COMMANDS };
 const READY: CommandListState = { status: 'ready', list: LIST };
 const byName = (name: string) => COMMANDS.find((item) => item.name === name)!;
@@ -351,8 +354,11 @@ describe('Command palette (AT-WS3-07)', () => {
     // Every command is listed; unavailable ones are marked and say why (never hidden).
     expect(html.match(/role="option"/g)).toHaveLength(COMMANDS.length);
     expect(html.match(/aria-disabled="true"/g)).toHaveLength(COMMANDS.filter((item) => !item.available).length);
-    for (const reason of ['needs the agent runtime (WS0)', 'needs WS5', 'needs WS6', 'needs WS7'])
+    for (const reason of ['needs the agent runtime (WS0)', 'needs WS5', 'needs WS6'])
       expect(text(html)).toContain(`Unavailable: ${reason}`);
+    // The document commands are available browser commands from step 1b.
+    expect(html).not.toContain('needs WS7');
+    expect(html).toMatch(/<li id="p-listbox-option-\d+" role="option" aria-selected="false" data-command="pdf"/);
     expect(text(html)).toContain('/start [focus]');
     expect(text(html)).toContain('used recently');
     expect(html).not.toMatch(/text-\[1[01]px\]|text-emerald-/);
@@ -405,7 +411,7 @@ describe('Command palette (AT-WS3-07)', () => {
     const help = text(renderToStaticMarkup(<PaletteHelp commands={COMMANDS} focus="" />));
     expect(help).toContain(HELP_TEXT);
     expect(help).toContain('Available here.');
-    expect(help).toContain('Unavailable: needs WS7');
+    expect(help).toContain('Unavailable: needs WS6');
   });
 
   it('opens with Ctrl+K or Cmd+K only when the key is not already handled', () => {
@@ -529,16 +535,18 @@ describe('Registry buttons of later workstreams (AT-WS3-22)', () => {
       for (const label of ['UI/UX mode', 'Backend mode']) expect(html).toMatch(new RegExp(`<button[^>]*disabled=""[^>]*>${label}</button>`));
       expect(html).toMatch(/<span id="b-[a-z-_]+-reason" class="text-sm text-surface-400">needs WS5<\/span>/);
     }
+    // Stage 2 part 1b: the document commands place no registry buttons (button: null); Brief as PDF
+    // and the Editor's document actions replace them, so those placements render nothing.
     for (const placement of ['handover.exports', 'editor.top_bar']) {
-      const html = view(placement);
-      for (const label of ['DOCX', 'PDF', 'OCR', 'HTML']) expect(html).toMatch(new RegExp(`<button[^>]*disabled=""[^>]*aria-describedby="b-[a-z-_]+-reason"[^>]*>${label}</button>`));
-      expect(html).toMatch(/>needs WS7<\/span>/);
+      expect(view(placement)).toBe('');
+      expect(view(placement, { status: 'loading' })).toBe('');
     }
+    expect(Object.keys(PLACEMENT_DEFAULTS)).toEqual(['task_bar.today', 'task_bar.session', 'task_bar.checks', 'intake.agent_version', 'workspace.toolbar']);
     // Before the registry answers: the same labels, disabled, saying the check is running.
-    const loading = view('handover.exports', { status: 'loading' });
+    const loading = view('workspace.toolbar', { status: 'loading' });
     expect(text(loading)).toContain(LOADING_REASON);
-    expect(loading.match(/disabled=""/g)).toHaveLength(4);
-    expect(PLACEMENT_DEFAULTS['editor.top_bar'].map((item) => item.label)).toEqual(['DOCX', 'PDF', 'OCR', 'HTML']);
+    expect(loading.match(/disabled=""/g)).toHaveLength(2);
+    expect(PLACEMENT_DEFAULTS['workspace.toolbar'].map((item) => item.label)).toEqual(['UI/UX mode', 'Backend mode']);
     // An older server without the command routes.
     expect(text(view('workspace.toolbar', { status: 'error', missing: true, message: MISSING_REASON }))).toContain(MISSING_REASON);
     // Reasons shared by only some buttons name them.
@@ -635,5 +643,92 @@ describe('Stage 1 review fixes (commands)', () => {
       </StaticRouter>,
     );
     expect(bar).toMatch(new RegExp(`<button id="${TASK_BAR_ALL_COMMANDS_ID}" type="button"[^>]*>All commands \\(Ctrl\\+K\\)</button>`));
+  });
+});
+
+// ---------------------------------------------------------------- Stage 2 part 1b: the document commands (D1)
+
+describe('Document commands /docx, /pdf, /ocr, /html (D1; AT-WS7-11 replaced)', () => {
+  const NOTE = 'Document prompts need the agent runtime (WS0). Use the buttons for now.';
+  const handlers = () => ({ run: vi.fn(async () => true), refuse: vi.fn(), help: vi.fn(), text: vi.fn() });
+
+  it('plans them as browser commands, with or without a prompt, and before the registry loads', () => {
+    expect(DOCUMENT_PROMPT_NOTE).toBe(NOTE);
+    for (const name of ['docx', 'pdf', 'ocr', 'html']) {
+      expect(planInput(`/${name}`, COMMANDS)).toEqual({ kind: 'ui', name, prompt: '' });
+      expect(planInput(`/${name} export the plan`, COMMANDS)).toEqual({ kind: 'ui', name, prompt: 'export the plan' });
+      expect(planInput(`/${name}`, null)).toEqual({ kind: 'ui', name, prompt: '' });
+    }
+    // Other browser commands keep their refusal; server commands still go to the server.
+    expect(planInput('/context now', COMMANDS)).toEqual({ kind: 'refuse', text: '/context: needs the agent runtime (WS0). Nothing was sent.' });
+    expect(planInput('/review x', COMMANDS)).toEqual({ kind: 'invoke', name: 'review', prompt: 'x' });
+  });
+
+  it('refuses them with the server reason while the document tools are off (no double full stop)', async () => {
+    const off = COMMANDS.map((item) => (item.name === 'pdf' ? { ...item, available: false, unavailable_reasons: DOCUMENTS_OFF } : item));
+    expect(planInput('/pdf', off)).toEqual({ kind: 'refuse', text: '/pdf: Document tools are switched off on this server. Nothing was sent.' });
+    const box = { ...handlers(), document: vi.fn(() => true) };
+    expect(await submitInput('/pdf', off, box)).toBe(false);
+    expect(box.document).not.toHaveBeenCalled();
+    expect(box.refuse).toHaveBeenCalledWith('/pdf: Document tools are switched off on this server. Nothing was sent.');
+  });
+
+  it('on a task page (the task bar), opens the Documents tab with the filter, keeps a prompt and sends nothing', async () => {
+    const fetcher = vi.fn();
+    vi.stubGlobal('fetch', fetcher);
+    const opened = vi.fn();
+    const off = registerDocumentTarget('task', opened);
+    const messages: unknown[] = [];
+    const bar = { ...handlers(), document: (name: 'docx' | 'pdf' | 'ocr' | 'html', prompt: string) => handleDocumentInput(name, prompt, (message) => messages.push(message)) };
+    expect(await submitInput('/ocr', COMMANDS, bar)).toBe(true);
+    expect(opened).toHaveBeenLastCalledWith('ocr');
+    expect(messages.at(-1)).toBeNull();
+    expect(await submitInput('/pdf export the plan', COMMANDS, bar)).toBe(false);
+    expect(opened).toHaveBeenLastCalledWith('pdf');
+    expect(messages.at(-1)).toEqual({ kind: 'notice', text: NOTE });
+    expect(bar.run).not.toHaveBeenCalled();
+    expect(bar.text).not.toHaveBeenCalled();
+    expect(bar.refuse).not.toHaveBeenCalled();
+    off();
+    // The task bar on a page that has unmounted its Documents tab: refused, nothing sent.
+    expect(await submitInput('/docx', COMMANDS, bar)).toBe(false);
+    expect(messages.at(-1)).toEqual({ kind: 'error', text: '/docx works on a task page (its Documents tab) or in the Code Editor. Nothing was sent.' });
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it('elsewhere (the Builder Workspace box), refuses them locally with a plain reason and the note after a prompt', async () => {
+    const fetcher = vi.fn();
+    vi.stubGlobal('fetch', fetcher);
+    const box = handlers();
+    expect(await submitInput('/html', COMMANDS, box)).toBe(false);
+    expect(box.refuse).toHaveBeenLastCalledWith('/html works on a task page (its Documents tab) or in the Code Editor. Nothing was sent.');
+    expect(await submitInput('/pdf export the plan', COMMANDS, box)).toBe(false);
+    expect(box.refuse).toHaveBeenLastCalledWith(`/pdf works on a task page (its Documents tab) or in the Code Editor. Nothing was sent. ${NOTE}`);
+    expect(box.run).not.toHaveBeenCalled();
+    expect(box.text).not.toHaveBeenCalled();
+    expect(box.help).not.toHaveBeenCalled();
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it('in the palette, shows the note and runs on the page that handles them, or says where they work', () => {
+    const detail = (target: 'task' | 'editor' | null, command = byName('pdf')) =>
+      renderToStaticMarkup(
+        <PaletteDetail idBase="d" command={command} context={{ kind: 'task', id: 'task-1' }} prompt="export the plan" needsTask={false} tasks={{ status: 'idle' }} taskId="" busy={false} message={null} onPrompt={vi.fn()} onTask={vi.fn()} onRun={vi.fn()} onBack={vi.fn()} documentTarget={target} />,
+      );
+    for (const target of ['task', 'editor'] as const) {
+      const html = detail(target);
+      expect(text(html)).toContain(NOTE);
+      expect(html).toMatch(/<button[^>]*>.*Run \/pdf<\/button>/);
+      expect(html).not.toMatch(/<button[^>]*disabled=""[^>]*>.*Run \/pdf<\/button>/);
+      // No prompt field: a prompt is never sent before the agent runtime exists.
+      expect(html).not.toContain('id="d-prompt"');
+    }
+    const nowhere = detail(null);
+    expect(nowhere).toMatch(/<button[^>]*disabled=""[^>]*aria-describedby="d-run-reason"[^>]*>.*Run \/pdf<\/button>/);
+    expect(nowhere).toContain('<span id="d-run-reason" class="text-sm text-surface-400">/pdf works on a task page (its Documents tab) or in the Code Editor.</span>');
+    const off = detail('task', { ...byName('pdf'), available: false, unavailable_reasons: DOCUMENTS_OFF });
+    expect(off).toContain('<span id="d-run-reason" class="text-sm text-surface-400">Document tools are switched off on this server.</span>');
+    // /help and the other browser commands are unchanged: no Run button.
+    expect(detail('task', byName('context'))).not.toContain('Run /context');
   });
 });

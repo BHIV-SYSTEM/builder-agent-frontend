@@ -32,18 +32,9 @@ export const PLACEMENT_DEFAULTS: Record<string, { name: string; label: string }[
     { name: 'uiux', label: 'UI/UX mode' },
     { name: 'backend', label: 'Backend mode' },
   ],
-  'handover.exports': [
-    { name: 'docx', label: 'DOCX' },
-    { name: 'pdf', label: 'PDF' },
-    { name: 'ocr', label: 'OCR' },
-    { name: 'html', label: 'HTML' },
-  ],
-  'editor.top_bar': [
-    { name: 'docx', label: 'DOCX' },
-    { name: 'pdf', label: 'PDF' },
-    { name: 'ocr', label: 'OCR' },
-    { name: 'html', label: 'HTML' },
-  ],
+  // Stage 2 part 1b: /docx, /pdf, /ocr and /html have no registry button (button: null). Their
+  // controls are the Exports sheet's Brief as PDF and the Editor's document actions, so the
+  // handover.exports and editor.top_bar placements are gone.
 };
 
 export interface PlacedCommand {
@@ -76,7 +67,7 @@ export function placedCommands(state: CommandListState, placement: string): Plac
 
 /**
  * Groups the disabled reasons of a row of buttons, so one line explains them all:
- * "needs WS7 (DOCX, PDF, OCR, HTML)".
+ * "needs WS5 (UI/UX mode, Backend mode)".
  */
 export function groupedReasons(items: PlacedCommand[]): string[] {
   const groups = new Map<string, string[]>();
@@ -149,8 +140,8 @@ export function PlacementButtonsView({
 }
 
 /**
- * The registry's buttons for one placement (intake.agent_version, workspace.toolbar,
- * handover.exports, editor.top_bar), disabled with their reasons until their workstream ships.
+ * The registry's buttons for one placement (intake.agent_version, workspace.toolbar), disabled
+ * with their reasons until their workstream ships.
  */
 export function PlacementButtons({
   placement,

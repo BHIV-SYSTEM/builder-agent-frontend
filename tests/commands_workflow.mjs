@@ -201,17 +201,20 @@ export async function runCommandsWorkflow({ page, api, click, waitText, textVisi
   results.push('commands: Start today records the day (copy-only AIM while Niyantran is off) and Stop for today opens Today');
 
   // ------------------------------------------------------------------ later workstreams' buttons (AT-WS3-22)
+  // Stage 2 part 1b: /docx, /pdf, /ocr and /html are browser commands with no registry button; the
+  // Exports sheet's Brief as PDF and the Editor's document actions replace the old disabled buttons.
+  const documentButtons = () =>
+    page.evaluate(() => document.querySelectorAll('button[data-command="docx"],button[data-command="pdf"],button[data-command="ocr"],button[data-command="html"]').length);
   await open(`/tasks/${task.id}`, 'Commands for this task');
-  for (const label of ['DOCX', 'PDF', 'OCR', 'HTML']) {
-    await waitReason(label, 'needs WS7');
-    assert.equal((await commandButton(label)).disabled, true);
-  }
-  await open('/editor');
-  for (const label of ['DOCX', 'PDF', 'OCR', 'HTML']) await waitReason(label, 'needs WS7');
+  await waitText('Brief as PDF');
+  assert.equal(await documentButtons(), 0, 'no registry document buttons on the task page');
+  await open('/editor', 'Export as PDF');
+  await waitText('Import document');
+  assert.equal(await documentButtons(), 0, 'no registry document buttons in the Editor');
   await open('/coding', 'Coding Runtime');
   for (const label of ['UI/UX mode', 'Backend mode']) {
     await waitReason(label, 'needs WS5');
     assert.equal((await commandButton(label)).disabled, true);
   }
-  results.push('commands: UI/UX and Backend mode buttons disabled with needs WS5; DOCX, PDF, OCR and HTML disabled with needs WS7');
+  results.push('commands: UI/UX and Backend mode buttons disabled with needs WS5; the document commands have no registry buttons (Brief as PDF and the Editor document actions replace them)');
 }
