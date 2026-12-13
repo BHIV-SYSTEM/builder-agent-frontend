@@ -148,6 +148,10 @@ export function formatHttpErrorMessage(
 
 interface RequestOptions extends RequestInit {
   skipAuth?: boolean;
+  /**
+   * The deadline for the whole request, the response body included (15 s by default). File
+   * uploads and downloads pass a longer one.
+   */
   timeoutMs?: number;
   /**
    * The route signs in to another service on the user's behalf (the Niyantran link). Such a
@@ -156,6 +160,9 @@ interface RequestOptions extends RequestInit {
    */
   externalAuth?: boolean;
 }
+
+const isFormData = (body: unknown): body is FormData =>
+  typeof FormData !== 'undefined' && body instanceof FormData;
 
 export async function apiRequest<T>(endpoint: string, options: RequestOptions = {}): Promise<T> {
   return requestBody<T>(endpoint, options, 'json');
@@ -177,14 +184,20 @@ async function requestBody<T>(
   const url = `${baseUrl}${endpoint}`;
 
   const headers = new Headers(options.headers || {});
-  headers.set('Accept', 'application/json');
+  // Builder answers in JSON, errors included. A file download asks for its own type (*/*), so a
+  // caller's Accept is kept; every other request asks for JSON as before.
+  if (!headers.has('Accept')) headers.set('Accept', 'application/json');
 
   const token = options.skipAuth ? null : getAuthToken();
   if (token) {
     headers.set('Authorization', `Bearer ${token}`);
   }
 
-  if (options.body && typeof options.body === 'string' && !headers.has('Content-Type')) {
+  if (isFormData(options.body)) {
+    // A multipart upload: fetch writes the Content-Type together with the part boundary. Any value
+    // set here would lose the boundary and the server could not read the parts.
+    headers.delete('Content-Type');
+  } else if (options.body && typeof options.body === 'string' && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
   }
 

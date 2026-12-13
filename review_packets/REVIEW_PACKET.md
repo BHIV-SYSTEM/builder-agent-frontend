@@ -1,3 +1,35 @@
+# Review packet - frontend - 13 December 2026: Stage 2 part 1a (Documents tab, Brief as DOCX and Packet as HTML)
+
+**Overall status: PARTIAL**, not an accepted delivery. On `feat/governed-coding-runtime`, on top of `31b76f0` (same tree as `main` `6aa2478`). Contract: `.scratch/plan-2026-12-10/impl/CONTRACT_STAGE2_PART1_DOCUMENTS.md`, step 1a.
+
+**What it adds:**
+- **Hand-over Exports:** Brief as DOCX and Packet as HTML. Brief as PDF is disabled, with "Needs the document container (coming in the next step)."
+- **A Documents tab in the task Records:**
+  - Upload document, by button or by a keyboard-reachable drop zone that is a native file input.
+  - The list shows type, size and status; a stored file is never shown green.
+  - Download, and Delete with a `Modal` confirmation.
+  - Only task editors can upload or delete. On an archived task both are disabled, with "Restore the archived task first."
+  - Candidates see a note only.
+- **`services/artifacts.ts`:**
+  - `uploadCheck`.
+  - Multipart upload with an Idempotency-Key. The key is kept after an uncertain answer, meaning a lost answer or a 5xx that is not final, such as 503 `storage_unavailable`.
+  - `api.ts` keeps a caller's `Accept` header and never sets Content-Type on FormData; existing requests are unchanged.
+- **Browser check `tests/documents_workflow.mjs`** (AT-WS7-17), part of `npm run test:browser`, with a disposable blob store outside the project tree.
+
+**Review:** the independent review's frontend findings are fixed, with tests.
+- **F3:** a 503 `storage_unavailable` keeps the upload key.
+- **F4:** archived tasks disable upload and delete.
+- The backend findings F1, F2 and F5–F7 are in that repository's packet.
+
+**Verification:**
+- `tsc` clean; vitest **565 passed** (33 files, at most 2 workers); `npm run build` passed; standards gate P1 passed.
+- `npm run test:browser`: **74 checks passed**, including the 5 documents checks. `npm run test:browser:daily`: **8 checks passed**.
+- Both browser runs used backend `a0744a6`, with the offline model and runner doubles, at 00:16Z and 00:17Z on 13 Dec. The backend code is identical; only its review packet was added after the runs.
+
+**Not run:** hosted CI, a screen-reader pass, and human acceptance. Read, Convert to Markdown, OCR and Brief as PDF belong to step 1b (the document container), which is not built.
+
+---
+
 # Review packet - frontend - 10 December 2026: Stage 1 (honesty UI, command palette, daily AIM and end of day), merged with main
 
 **Overall status: PARTIAL**, not an accepted delivery. On `feat/governed-coding-runtime`:
