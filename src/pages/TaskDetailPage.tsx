@@ -9,6 +9,8 @@ import { ButtonLink } from '../components/common/ButtonLink';
 import { FIELD_LABEL_CLASS } from '../components/common/fieldStyles';
 import { PlacementButtons } from '../components/commands/CommandButton';
 import { TaskCommandBar } from '../components/commands/TaskCommandBar';
+import { DocumentsPanel } from '../components/docs/DocumentsPanel';
+import { ExportFormats } from '../components/docs/ExportFormats';
 import { NiyantranPanel } from '../components/niyantran/NiyantranPanel';
 import {
   HolderMarker,
@@ -1266,11 +1268,12 @@ export function TaskDetailPage() {
 
 /** Where the outcome of the viewer's last action is shown: next to the control they used. */
 type Spot = 'page' | 'brief' | 'plan' | 'save' | 'signoff' | 'records' | 'handover';
-type RecordTab = 'context' | 'records' | 'history';
+type RecordTab = 'context' | 'records' | 'history' | 'documents';
 const RECORD_TABS: [RecordTab, string][] = [
   ['context', 'Module context'],
   ['records', 'Evidence & mentoring'],
   ['history', 'History & provenance'],
+  ['documents', 'Documents'],
 ];
 const STATUS_OPTIONS: [BuilderTask['status'], string][] = [
   ['draft', 'Draft'],
@@ -2464,6 +2467,7 @@ export function TaskWorkspace({ id, seed }: { id: string; seed?: TaskWorkspaceSe
                   Status snapshot (proposed BIQOS contract)
                 </Button>
               </div>
+              <ExportFormats taskId={task.id} />
               {/* Document tools (WS7): listed from the command registry, disabled with their reason until they ship. */}
               <PlacementButtons
                 placement="handover.exports"
@@ -2573,6 +2577,9 @@ export function TaskWorkspace({ id, seed }: { id: string; seed?: TaskWorkspaceSe
                     recordMutation(() => tasksApi.reviewRecord(task, record, decision, comment))
                   }
                 />
+              )}
+              {tab === 'documents' && (
+                <DocumentsPanel taskId={task.id} canEdit={canEdit} candidate={candidate} archived={task.archived} />
               )}
               {tab === 'history' && (
                 <div className="space-y-6">

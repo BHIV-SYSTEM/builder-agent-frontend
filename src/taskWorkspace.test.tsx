@@ -341,6 +341,26 @@ describe('Task page follows the route', () => {
     expect(html).toMatch(/aria-selected="true"[^>]*>Evidence &amp; mentoring</);
   });
 
+  it('adds the document formats to the Hand-over exports and a Documents tab to the records (WS7 step 1a)', () => {
+    const html = page({ id: OWNER, role: 'builder' });
+    const handover = html.indexOf('id="station-handover"');
+    const records = html.indexOf('id="task-records-title"');
+    for (const label of ['Brief as DOCX', 'Packet as HTML', 'Brief as PDF']) {
+      const at = html.indexOf(`${label}</button>`);
+      expect(at).toBeGreaterThan(handover);
+      expect(at).toBeLessThan(records);
+    }
+    // Beside the existing exports, whose labels are unchanged.
+    expect(html.indexOf('Brief as DOCX</button>')).toBeGreaterThan(
+      html.indexOf('Status snapshot (proposed BIQOS contract)</button>'),
+    );
+    expect(html).toMatch(/<button[^>]*disabled=""[^>]*aria-describedby="brief-pdf-reason"[^>]*>Brief as PDF<\/button>/);
+    expect(html).toContain('id="brief-pdf-reason" class="text-sm text-surface-400">Needs the document container (coming in the next step).</span>');
+    // The fourth records tab; Evidence & mentoring stays the one open first.
+    expect(html).toMatch(/role="tab" id="tab-documents" aria-selected="false"[^>]*tabindex="-1"[^>]*>Documents<\/button>/);
+    expect(html).not.toContain('id="documents-title"');
+  });
+
   it('says whose turn it is, by name, with one jump to the station', () => {
     const html = page({ id: OWNER, role: 'builder' });
     const band = html.slice(html.indexOf('data-turn='), html.indexOf('id="station-brief"'));

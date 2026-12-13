@@ -1,5 +1,6 @@
 import { apiRequest, apiBlobRequest } from './api';
 import { definiteRefusal } from './coding';
+import { saveBlob } from './saveFile';
 import type { Project } from '../types';
 import { normalizeExternalRef } from '../types/tasks';
 import type {
@@ -29,6 +30,17 @@ const brief = <T extends TaskInput>(data: T): T =>
     : { ...data, external_ref: normalizeExternalRef(data.external_ref) };
 type Pending = { key: string; revision: number };
 const pending = new Map<string, Pending>();
+
+/** The document formats of the task export (WS7 step 1a): the brief as DOCX, the packet as HTML. */
+export type TaskDocumentFormat = 'docx' | 'html';
+
+/**
+ * The saved name of a document export, `task-<short id>-brief.docx` or `task-<short id>-packet.html`.
+ * The browser names the file itself: the API does not expose Content-Disposition across origins.
+ */
+export const taskExportFileName = (id: string, format: TaskDocumentFormat) =>
+  `task-${id.slice(0, 8).replace(/[^A-Za-z0-9_-]/g, '_')}-${format === 'docx' ? 'brief.docx' : 'packet.html'}`;
+
 const storage = () => (typeof window !== 'undefined' ? window.sessionStorage : undefined);
 
 async function generate(id: string, revision: number): Promise<GuidanceAttempt> {
@@ -167,6 +179,23 @@ export const tasksApi = {
     anchor.download = `task-${id}.${format === 'json' ? 'json' : 'md'}`;
     anchor.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
+  },
+  /**
+   * Brief as DOCX or Packet as HTML: GET /tasks/{id}/export?format=docx|html, built by the API
+   * process from this task's own records (no uploaded file, no container, no model). The server
+   * answers 503 feature_disabled while its document tools are switched off.
+   */
+  async exportDocument(
+    id: string,
+    format: TaskDocumentFormat,
+    save: (blob: Blob, filename: string) => void = saveBlob,
+  ): Promise<Blob> {
+    const blob = await apiBlobRequest(`${path(id)}/export?format=${format}`, {
+      headers: { Accept: '*/*' },
+      timeoutMs: 30000,
+    });
+    save(blob, taskExportFileName(id, format));
+    return blob;
   },
   // Task <-> delivery project. Every write is checked against the task revision, so a
   // retried request after a lost response fails with 409 instead of linking twice; a

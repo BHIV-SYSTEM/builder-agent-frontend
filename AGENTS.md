@@ -1,5 +1,7 @@
 # Repository working agreement
 
+- Stage 2 part 1a (2026-12-13; WS7 document tools, no container): Hand-over exports **Brief as DOCX** and **Packet as HTML** (`GET /tasks/{id}/export?format=docx|html`), **Brief as PDF** disabled with "Needs the document container (coming in the next step)."; a **Documents** records tab (upload by button or a keyboard-reachable drop zone that is a native file input, list, download, delete with a `Modal` confirmation; task editors only for upload and delete); `src/services/artifacts.ts` with `uploadCheck`. Read, Convert to Markdown and OCR are not shown until step 1b. Never green for a stored file. Contract: `.scratch/plan-2026-12-10/impl/CONTRACT_STAGE2_PART1_DOCUMENTS.md`. Docs: docs/DOCUMENT_TOOLS.md. The browser check `tests/documents_workflow.mjs` was not run by the builder.
+
 - Stage 1 (2026-12-10; user said "go ahead and build"):
   - **Honesty UI:** checks panel with per-flag acknowledgement; completion chip (green ONLY for a real container run); done dialog with the server's grounds; read-only base rules in Studio; model data-use card.
   - **Commands:** Ctrl+K palette, the Commands button, the task command bar, `/` in the Workspace box.

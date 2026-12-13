@@ -15,6 +15,7 @@ import { runHonestyWorkflow } from './honesty_workflow.mjs';
 import { runPlatformWorkflow } from './platform_workflow.mjs';
 import { runCommandsWorkflow } from './commands_workflow.mjs';
 import { runDailyWorkflow } from './daily_workflow.mjs';
+import { runDocumentsWorkflow } from './documents_workflow.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 // Prefer ../upstream-backend when it exists: a workspace can also hold an older sibling checkout
@@ -32,6 +33,9 @@ const temporary = await fs.mkdtemp(path.join(cacheRoot, 'browser-'));
 // Coding workspaces live outside the project tree: a running Vite dev server watches
 // this folder, and on Windows its directory handles block the atomic workspace rename.
 const codingTemporary = await fs.mkdtemp(path.join(os.tmpdir(), 'bhiv-coding-browser-'));
+// The document blob store (WS7 uploads) is disposable too, and outside the project tree for the
+// same reason: each blob is written by an atomic rename.
+const artifactTemporary = await fs.mkdtemp(path.join(os.tmpdir(), 'bhiv-artifacts-browser-'));
 const schemaRecovery = process.argv.includes('--schema-recovery');
 // --daily runs only the Today workflow (tests/daily_workflow.mjs) against the backend's in-process
 // FakeNiyantran test double (BHIV_BROWSER_FAKE_NIYANTRAN=1); nothing reaches a network.
@@ -124,6 +128,7 @@ try {
     PROMPT_RATE_LIMIT_SECONDS: '0',
     REQUIRE_HUMAN_APPROVAL: 'true',
     BHIV_BROWSER_CODING_BASE: codingTemporary,
+    ARTIFACT_STORE_ROOT: artifactTemporary,
     ...(daily ? { BHIV_BROWSER_FAKE_NIYANTRAN: '1' } : {}),
     GROQ_API_KEY: '',
     OPENROUTER_API_KEY: '',
@@ -537,8 +542,10 @@ try {
     await runPlatformWorkflow({page, click, waitText, textVisible, until, uiBase, apiBase, evidenceDir, results});
     // Runs after the platform flow: it reuses its task-linked accepted run and its Studio agents.
     await runHonestyWorkflow({page, click, waitText, textVisible, until, uiBase, apiBase, evidenceDir, results});
-    // Runs last: it switches back to the registered fixture user and adds its own synthetic records.
+    // Runs after the other workflows: it switches back to the registered fixture user and adds its own synthetic records.
     await runCommandsWorkflow({ page, api, click, waitText, textVisible, until, uiBase, token, evidenceDir, results });
+    // WS7 step 1a (AT-WS7-17): host-side exports and uploads; no container and no model.
+    await runDocumentsWorkflow({ page, api, until, uiBase, token, temporary, evidenceDir, results });
   }
   assert.deepEqual(errors, []);
   results.push('no browser page errors');
@@ -552,6 +559,9 @@ try {
         provider: 'deterministic offline test double',
         niyantran: daily ? 'in-process FakeNiyantran test double (synthetic accounts and tasks, no network)' : 'off',
         coding_runner: 'explicit offline test double; no real container execution',
+        document_tools: daily
+          ? 'not exercised'
+          : 'WS7 step 1a: Brief as DOCX and Packet as HTML built by the API process; uploads to a disposable blob store; no document container',
         transport: 'real HTTP',
         database: schemaRecovery
           ? 'temporary legacy SQLite upgraded with a verified backup'
@@ -608,5 +618,15 @@ try {
       await fs.chmod(path.join(codingTemporary, name), 0o666).catch(() => {});
     }
     await fs.rm(codingTemporary, { recursive: true, force: true });
+  });
+  if (!path.basename(artifactTemporary).startsWith('bhiv-artifacts-browser-') ||
+      !path.resolve(artifactTemporary).startsWith(path.resolve(os.tmpdir()) + path.sep))
+    throw new Error('Unsafe artifact temporary path');
+  // Stored blobs are read-only by design as well.
+  await fs.rm(artifactTemporary, { recursive: true, force: true, maxRetries: 3 }).catch(async () => {
+    for (const name of await fs.readdir(artifactTemporary, { recursive: true })) {
+      await fs.chmod(path.join(artifactTemporary, name), 0o666).catch(() => {});
+    }
+    await fs.rm(artifactTemporary, { recursive: true, force: true });
   });
 }
