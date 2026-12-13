@@ -41,6 +41,10 @@ const schemaRecovery = process.argv.includes('--schema-recovery');
 // FakeNiyantran test double (BHIV_BROWSER_FAKE_NIYANTRAN=1); nothing reaches a network.
 const daily = process.argv.includes('--daily');
 if (daily && schemaRecovery) throw new Error('Run --daily and --schema-recovery separately.');
+// --documents runs only registration and the document tools workflow (tests/documents_workflow.mjs),
+// for a shorter run on a machine with little free memory; the full suite still runs it last.
+const documentsOnly = process.argv.includes('--documents');
+if (documentsOnly && (daily || schemaRecovery)) throw new Error('Run --documents on its own.');
 const evidenceDir = process.env.BHIV_EVIDENCE_DIR
   ? path.resolve(process.env.BHIV_EVIDENCE_DIR)
   : path.join(root, 'review_packets/evidence');
@@ -133,12 +137,12 @@ try {
     GROQ_API_KEY: '',
     OPENROUTER_API_KEY: '',
   };
-  const startApi = (legacySchema = false) => {
+  const startApi = (legacySchema = false, extraEnv = {}) => {
     serverOutput = '';
     apiProcess = spawn(pythonExecutable, ['tests/browser_server.py'], {
       cwd: backend,
       windowsHide: true,
-      env: { ...apiEnv, BHIV_BROWSER_LEGACY_SCHEMA: legacySchema ? '1' : '0' },
+      env: { ...apiEnv, ...extraEnv, BHIV_BROWSER_LEGACY_SCHEMA: legacySchema ? '1' : '0' },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     apiProcess.stdout.on('data', (data) => {
@@ -147,6 +151,26 @@ try {
     apiProcess.stderr.on('data', (data) => {
       serverOutput += data;
     });
+  };
+  /**
+   * Restarts the fixture API with other settings (same database, signing key and blob store, so the
+   * signed-in session stays valid), for example BHIV_BROWSER_DOCUMENTS=unavailable.
+   */
+  const restartApi = async (extraEnv = {}) => {
+    const stopped = new Promise((resolve) => apiProcess.once('exit', resolve));
+    apiProcess.kill();
+    await stopped;
+    startApi(false, extraEnv);
+    await until(
+      async () => {
+        if (apiProcess.exitCode !== null) throw new Error('Browser fixture server exited: ' + serverOutput);
+        return fetch(apiBase + '/ready')
+          .then((r) => r.status === 200)
+          .catch(() => false);
+      },
+      'API restart',
+      45000,
+    );
   };
   startApi(schemaRecovery);
   await until(
@@ -264,6 +288,8 @@ try {
   results.push('browser registration and authenticated session');
   if (daily) {
     await runDailyWorkflow({ page, api, click, waitText, textVisible, until, uiBase, token, evidenceDir, results });
+  } else if (documentsOnly) {
+    await runDocumentsWorkflow({ page, api, until, uiBase, token, temporary, evidenceDir, results, restartApi });
   } else {
     await page.goto(uiBase + '/#/settings');
     await waitText('Database ready');
@@ -544,24 +570,29 @@ try {
     await runHonestyWorkflow({page, click, waitText, textVisible, until, uiBase, apiBase, evidenceDir, results});
     // Runs after the other workflows: it switches back to the registered fixture user and adds its own synthetic records.
     await runCommandsWorkflow({ page, api, click, waitText, textVisible, until, uiBase, token, evidenceDir, results });
-    // WS7 step 1a (AT-WS7-17): host-side exports and uploads; no container and no model.
-    await runDocumentsWorkflow({ page, api, until, uiBase, token, temporary, evidenceDir, results });
+    // WS7 (AT-WS7-10, AT-WS7-17, D1): host-side exports and uploads, then document jobs in the
+    // labelled offline test double; it restarts the API in the unavailable mode last. No container, no model.
+    await runDocumentsWorkflow({ page, api, until, uiBase, token, temporary, evidenceDir, results, restartApi });
   }
   assert.deepEqual(errors, []);
   results.push('no browser page errors');
   await fs.writeFile(
-    path.join(evidenceDir, daily ? 'browser-results-daily.json' : 'browser-results.json'),
+    path.join(
+      evidenceDir,
+      daily ? 'browser-results-daily.json' : documentsOnly ? 'browser-results-documents.json' : 'browser-results.json',
+    ),
     JSON.stringify(
       {
         run_at: new Date().toISOString(),
         result: 'passed',
+        scope: daily ? 'daily workflow only' : documentsOnly ? 'registration and the documents workflow only (--documents)' : 'full suite',
         checks: results,
         provider: 'deterministic offline test double',
         niyantran: daily ? 'in-process FakeNiyantran test double (synthetic accounts and tasks, no network)' : 'off',
-        coding_runner: 'explicit offline test double; no real container execution',
+        coding_runner: documentsOnly ? 'not exercised' : 'explicit offline test double; no real container execution',
         document_tools: daily
           ? 'not exercised'
-          : 'WS7 step 1a: Brief as DOCX and Packet as HTML built by the API process; uploads to a disposable blob store; no document container',
+          : 'WS7 steps 1a and 1b: Brief as DOCX and Packet as HTML built by the API process; uploads to a disposable blob store; document jobs by the backend\'s labelled offline test double (BHIV_BROWSER_DOCUMENTS=double), then the API restarted with BHIV_BROWSER_DOCUMENTS=double_slow (the same double, each job waiting about 4 s, for Cancel and typing during an import), then with BHIV_BROWSER_DOCUMENTS=unavailable (a runner whose docker executable does not exist); no document container ran',
         transport: 'real HTTP',
         database: schemaRecovery
           ? 'temporary legacy SQLite upgraded with a verified backup'

@@ -4,7 +4,7 @@ import { useProjects } from '../hooks/useProjects';
 import { ProjectFile } from '../types';
 import { Button } from '../components/common/Button';
 import { Badge } from '../components/common/Badge';
-import { PlacementButtons } from '../components/commands/CommandButton';
+import { EditorDocActions } from '../components/docs/EditorDocActions';
 import { CodeMirrorEditor } from '../components/editor/CodeMirrorEditor';
 
 export const EditorPage: React.FC = () => {
@@ -203,11 +203,19 @@ export const EditorPage: React.FC = () => {
         </div>
 
         <div className="flex flex-wrap items-center justify-end gap-3">
-          {/* Document tools (WS7), from the command registry: disabled with their reason until they ship. */}
-          <PlacementButtons
-            placement="editor.top_bar"
-            context={activeProject ? { kind: 'project', id: activeProject.id } : null}
-            label="Document tools"
+          {/* Document tools (WS7 step 1b): exports of the open Markdown file and Import document. */}
+          <EditorDocActions
+            project={activeProject}
+            file={activeFile}
+            text={fileContent}
+            dirty={isDirty}
+            files={currentFiles}
+            onCreate={addFile}
+            onOpen={(file) => {
+              setActiveFile(file);
+              setFileContent(file.content);
+              setIsDirty(false);
+            }}
           />
           <span className="hidden text-sm text-surface-400 sm:inline">
             <kbd className="rounded border border-surface-700 bg-surface-800 px-1.5 py-0.5 text-surface-200">Ctrl+S</kbd> saves

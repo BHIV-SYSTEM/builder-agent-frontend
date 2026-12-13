@@ -26,6 +26,14 @@ export interface ArtifactView {
   created_by: string;
   created_at: string;
   expires_at: string | null;
+  /**
+   * Step 1b (decision B13): the page count from the stored manifest (null when there is none or it
+   * has no pages), whether a manifest is stored, and whether the text is stored for paged reads (a
+   * succeeded extract; for an OCR text, its chunks exist). Optional: a step 1a server omits them.
+   */
+  pages?: number | null;
+  manifest_ready?: boolean;
+  extracted?: boolean;
 }
 
 /** GET /artifacts: one page, newest first; `next_cursor` is null on the last page. */

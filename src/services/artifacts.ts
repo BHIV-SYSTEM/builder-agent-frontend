@@ -1,12 +1,15 @@
 import { ApiError, apiBlobRequest, apiRequest, getApiBaseUrl } from './api';
+import { requestTickets, sha256Hex } from './requestTickets';
 import { safeDownloadName, saveBlob } from './saveFile';
 import type { ArtifactPage, ArtifactQuery, ArtifactScope, ArtifactView } from '../types/artifacts';
+import type { ArtifactRead, DocumentManifest, ReadQuery } from '../types/documents';
 
 /**
- * Stored documents (WS7 step 1a; Stage 2 part 1 contract 5.2 and 7): upload, list, download and
- * delete. In this step nothing reads, converts or OCRs a stored file and nothing reaches a model.
- * The server checks every rule again (the type from the file's bytes, the size, access); the
- * browser checks only what it can know before sending (uploadCheck).
+ * Stored documents (WS7; Stage 2 part 1 contract 5.2 and 7): upload, list, download and delete
+ * (step 1a), and the stored manifest and paged text reads (step 1b). The document container writes
+ * manifests and text in document jobs (services/documents.ts); reads never start a job and nothing
+ * here reaches a model. The server checks every rule again (the type from the file's bytes, the
+ * size, access); the browser checks only what it can know before sending (uploadCheck).
  */
 
 const path = (id: string) => `/artifacts/${encodeURIComponent(id)}`;
@@ -38,22 +41,7 @@ export function uploadCheck(file: Pick<File, 'name' | 'size'>): string[] {
 
 // ------------------------------------------------------------------ the upload request key
 
-const TICKET_PREFIX = 'bhiv_artifact_upload:';
-const tickets = new Map<string, string>();
-const storage = () => {
-  try {
-    return typeof window !== 'undefined' ? window.sessionStorage : undefined;
-  } catch {
-    return undefined;
-  }
-};
-
-async function sha256Hex(data: BufferSource): Promise<string | null> {
-  const subtle = globalThis.crypto?.subtle;
-  if (!subtle) return null;
-  const digest = await subtle.digest('SHA-256', data);
-  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
-}
+const uploadTickets = requestTickets('bhiv_artifact_upload:');
 
 /**
  * What makes two uploads "the same request": the API, the task or project, and the file's bytes.
@@ -66,48 +54,6 @@ async function uploadIdentity(file: File, scope: ArtifactScope): Promise<string>
   const content = bytes ?? `${file.name}\n${file.size}\n${file.lastModified}`;
   const text = [getApiBaseUrl(), scope.projectId ?? '', scope.taskId ?? '', content].join('\n');
   return (await sha256Hex(new TextEncoder().encode(text))) ?? text;
-}
-
-/** A random version-4 UUID; `crypto.randomUUID` exists only on secure origins (HTTPS or localhost). */
-function newKey(): string {
-  if (typeof crypto.randomUUID === 'function') return crypto.randomUUID();
-  const bytes = crypto.getRandomValues(new Uint8Array(16));
-  bytes[6] = (bytes[6] & 0x0f) | 0x40;
-  bytes[8] = (bytes[8] & 0x3f) | 0x80;
-  const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
-  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
-}
-
-function ticketFor(identity: string): string {
-  const storageKey = TICKET_PREFIX + identity;
-  let key = tickets.get(storageKey);
-  if (!key) {
-    try {
-      const saved = storage()?.getItem(storageKey);
-      if (saved && /^[A-Za-z0-9-]{8,100}$/.test(saved)) key = saved;
-    } catch {
-      /* unavailable storage still allows the upload */
-    }
-  }
-  key ??= newKey();
-  tickets.set(storageKey, key);
-  try {
-    storage()?.setItem(storageKey, key);
-  } catch {
-    /* memory fallback */
-  }
-  return key;
-}
-
-function dropTicket(identity: string, key: string) {
-  const storageKey = TICKET_PREFIX + identity;
-  if (tickets.get(storageKey) !== key) return;
-  tickets.delete(storageKey);
-  try {
-    storage()?.removeItem(storageKey);
-  } catch {
-    /* memory fallback */
-  }
 }
 
 /** 5xx codes that are final: the server refused before storing or changing anything. */
@@ -151,7 +97,7 @@ export function refusalRule(error: unknown): string | null {
  */
 export async function uploadArtifact(file: File, scope: ArtifactScope = {}): Promise<ArtifactView> {
   const identity = await uploadIdentity(file, scope);
-  const key = ticketFor(identity);
+  const key = uploadTickets.take(identity);
   const form = new FormData();
   form.append('file', file, file.name);
   if (scope.projectId) form.append('project_id', scope.projectId);
@@ -163,10 +109,10 @@ export async function uploadArtifact(file: File, scope: ArtifactScope = {}): Pro
       headers: { 'Idempotency-Key': key },
       timeoutMs: UPLOAD_TIMEOUT_MS,
     });
-    dropTicket(identity, key);
+    uploadTickets.drop(identity, key);
     return artifact;
   } catch (error) {
-    if (uploadAnswerDefinite(error)) dropTicket(identity, key);
+    if (uploadAnswerDefinite(error)) uploadTickets.drop(identity, key);
     throw error;
   }
 }
@@ -220,3 +166,56 @@ export async function downloadArtifact(
 
 /** DELETE /artifacts/{id}: a soft delete (204); the document leaves every list. */
 export const deleteArtifact = (id: string) => apiRequest<void>(path(id), { method: 'DELETE' });
+
+/**
+ * GET /artifacts/{id}/content as text: a converted Markdown or OCR text the browser shows as plain
+ * text (Import document's preview). Never rendered as HTML.
+ */
+export async function artifactText(id: string): Promise<string> {
+  const blob = await apiBlobRequest(`${path(id)}/content`, {
+    headers: { Accept: '*/*' },
+    timeoutMs: DOWNLOAD_TIMEOUT_MS,
+  });
+  return blob.text();
+}
+
+// ------------------------------------------------------------------ step 1b: manifest and paged reads
+
+/**
+ * GET /artifacts/{id}/manifest: the manifest a document job stored (never a new job). Before a
+ * read, the server answers 409 manifest_not_ready, "Read the document first."
+ */
+export async function getManifest(id: string): Promise<DocumentManifest> {
+  const value: unknown = await apiRequest<unknown>(`${path(id)}/manifest`);
+  return record(value) ? (value as DocumentManifest) : {};
+}
+
+/** A read answer as the server sent it, with safe defaults for anything missing. */
+function readOf(raw: unknown): ArtifactRead {
+  const value = record(raw) ?? {};
+  const anchors = Array.isArray(value.anchors) ? value.anchors.filter((item): item is string => typeof item === 'string') : [];
+  const estimate = value.token_estimate;
+  return {
+    anchor: typeof value.anchor === 'string' ? value.anchor : null,
+    anchors,
+    text: typeof value.text === 'string' ? value.text : '',
+    next_cursor: typeof value.next_cursor === 'string' && value.next_cursor ? value.next_cursor : null,
+    token_estimate: typeof estimate === 'number' && Number.isFinite(estimate) && estimate >= 0 ? estimate : 0,
+  };
+}
+
+/**
+ * GET /artifacts/{id}/read?anchor=&cursor=&max_tokens=: one part of the stored text (the server's
+ * default is 2,000 tokens and its cap 8,000). Follow `next_cursor` with the SAME anchor until it is
+ * null; another anchor with a cursor is 422 "This cursor is not valid." Before the text is stored
+ * the server answers 409 not_extracted, "Read the document first.", and an anchor the document does
+ * not have is 404 anchor_not_found. Reads never create a document job.
+ */
+export async function readArtifact(id: string, query: ReadQuery = {}): Promise<ArtifactRead> {
+  const params = new URLSearchParams();
+  if (query.anchor) params.set('anchor', query.anchor);
+  if (query.cursor) params.set('cursor', query.cursor);
+  if (query.maxTokens) params.set('max_tokens', String(query.maxTokens));
+  const search = params.toString();
+  return readOf(await apiRequest<unknown>(`${path(id)}/read${search ? `?${search}` : ''}`));
+}

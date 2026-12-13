@@ -7,8 +7,8 @@ import { AccountSelect, type KnownAccount } from '../components/common/AccountSe
 import { Button } from '../components/common/Button';
 import { ButtonLink } from '../components/common/ButtonLink';
 import { FIELD_LABEL_CLASS } from '../components/common/fieldStyles';
-import { PlacementButtons } from '../components/commands/CommandButton';
 import { TaskCommandBar } from '../components/commands/TaskCommandBar';
+import { useTaskDocumentCommands } from '../components/docs/documentCommands';
 import { DocumentsPanel } from '../components/docs/DocumentsPanel';
 import { ExportFormats } from '../components/docs/ExportFormats';
 import { NiyantranPanel } from '../components/niyantran/NiyantranPanel';
@@ -1313,6 +1313,10 @@ export function TaskWorkspace({ id, seed }: { id: string; seed?: TaskWorkspaceSe
   // The route reads stamps and run starts from the history, so it waits for the first read.
   const [eventsLoaded, setEventsLoaded] = useState(!!seed?.events);
   const [tab, setTab] = useState<RecordTab>('records');
+  // Once opened, the Documents tab stays mounted (hidden on the other tabs), so a running document
+  // job keeps its status and polling while the person reads another tab (review fix G29).
+  const [documentsOpened, setDocumentsOpened] = useState(false);
+  if (tab === 'documents' && !documentsOpened) setDocumentsOpened(true);
   const [busy, setBusy] = useState(false);
   const [generating, setGenerating] = useState(false);
   const [error, setError] = useState('');
@@ -1526,6 +1530,8 @@ export function TaskWorkspace({ id, seed }: { id: string; seed?: TaskWorkspaceSe
   useEffect(() => {
     stampedNow.current = stampedKeys;
   });
+  // /docx, /pdf, /ocr and /html open the Documents tab, filtered, with focus on its heading.
+  const documents = useTaskDocumentCommands(() => setTab('documents'), !candidate);
 
   async function mutate(
     action: () => Promise<BuilderTask>,
@@ -2467,19 +2473,13 @@ export function TaskWorkspace({ id, seed }: { id: string; seed?: TaskWorkspaceSe
                   Status snapshot (proposed BIQOS contract)
                 </Button>
               </div>
-              <ExportFormats taskId={task.id} />
-              {/* Document tools (WS7): listed from the command registry, disabled with their reason until they ship. */}
-              <PlacementButtons
-                placement="handover.exports"
-                context={{ kind: 'task', id: task.id }}
-                label="Document tools"
-                enabled={!candidate}
-              />
+              {/* This hint describes the three buttons above; Brief as PDF says what it keeps (G34). */}
               <p className={`max-w-prose ${hint}`}>
                 The brief is Markdown, the packet is the full JSON review record and the snapshot
                 uses a proposed BIQOS format. Each downloads to your computer: nothing is sent
                 anywhere, and a download is not recorded on the route.
               </p>
+              <ExportFormats taskId={task.id} briefRevision={task.revision ?? task.updated_at} candidate={candidate} />
               {say('handover')}
             </div>
             <p className="flex items-start gap-3 text-sm text-surface-300">
@@ -2578,8 +2578,17 @@ export function TaskWorkspace({ id, seed }: { id: string; seed?: TaskWorkspaceSe
                   }
                 />
               )}
-              {tab === 'documents' && (
-                <DocumentsPanel taskId={task.id} canEdit={canEdit} candidate={candidate} archived={task.archived} />
+              {documentsOpened && (
+                <div hidden={tab !== 'documents'}>
+                  <DocumentsPanel
+                    taskId={task.id}
+                    canEdit={canEdit}
+                    candidate={candidate}
+                    archived={task.archived}
+                    filter={documents.filter}
+                    onFilterChange={documents.setFilter}
+                  />
+                </div>
               )}
               {tab === 'history' && (
                 <div className="space-y-6">

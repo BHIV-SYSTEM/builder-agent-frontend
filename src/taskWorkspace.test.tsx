@@ -341,7 +341,7 @@ describe('Task page follows the route', () => {
     expect(html).toMatch(/aria-selected="true"[^>]*>Evidence &amp; mentoring</);
   });
 
-  it('adds the document formats to the Hand-over exports and a Documents tab to the records (WS7 step 1a)', () => {
+  it('adds the document formats to the Hand-over exports and a Documents tab to the records (WS7 steps 1a and 1b)', () => {
     const html = page({ id: OWNER, role: 'builder' });
     const handover = html.indexOf('id="station-handover"');
     const records = html.indexOf('id="task-records-title"');
@@ -354,11 +354,27 @@ describe('Task page follows the route', () => {
     expect(html.indexOf('Brief as DOCX</button>')).toBeGreaterThan(
       html.indexOf('Status snapshot (proposed BIQOS contract)</button>'),
     );
-    expect(html).toMatch(/<button[^>]*disabled=""[^>]*aria-describedby="brief-pdf-reason"[^>]*>Brief as PDF<\/button>/);
-    expect(html).toContain('id="brief-pdf-reason" class="text-sm text-surface-400">Needs the document container (coming in the next step).</span>');
-    // The fourth records tab; Evidence & mentoring stays the one open first.
+    // Step 1b: Brief as PDF waits for GET /documents/runtime (never answered in a static render),
+    // and says so; the 1a reason is gone.
+    expect(html).toMatch(/<button[^>]*disabled=""[^>]*aria-describedby="brief-pdf-reason"[^>]*>(?:<span[^>]*>.*?<\/span>)?Brief as PDF<\/button>/);
+    expect(html).toContain('id="brief-pdf-reason" class="text-sm text-surface-400">Checking whether the document container is available…</span>');
+    expect(html).not.toContain('Needs the document container (coming in the next step).');
+    // The registry's DOCX, PDF, OCR and HTML buttons are gone: Brief as PDF and the Editor's actions replace them.
+    expect(html).not.toMatch(/data-command="(?:docx|pdf|ocr|html)"/);
+    expect(html).not.toContain('aria-label="Document tools"');
+    // G34: the "nothing is sent anywhere" hint sits under the three buttons it describes, before
+    // the document formats; Brief as PDF has its own line about what it keeps (once it can run).
+    const hint = html.indexOf('Each downloads to your computer: nothing is sent');
+    expect(hint).toBeGreaterThan(html.indexOf('Status snapshot (proposed BIQOS contract)</button>'));
+    expect(hint).toBeLessThan(html.indexOf('Brief as DOCX</button>'));
+    // The fourth records tab; Evidence & mentoring stays the one open first. The Documents panel
+    // mounts when its tab is first opened, then stays mounted while hidden (G29).
     expect(html).toMatch(/role="tab" id="tab-documents" aria-selected="false"[^>]*tabindex="-1"[^>]*>Documents<\/button>/);
     expect(html).not.toContain('id="documents-title"');
+    // A candidate cannot start document jobs: Brief as PDF says so (Brief as DOCX stays as it was).
+    const candidate = page({ id: 'cand-1', role: 'candidate' });
+    expect(candidate).toMatch(/<button[^>]*disabled=""[^>]*aria-describedby="brief-pdf-reason"[^>]*>(?:<span[^>]*>.*?<\/span>)?Brief as PDF<\/button>/);
+    expect(candidate).toContain('>Brief as PDF is available to builder accounts.</span>');
   });
 
   it('says whose turn it is, by name, with one jump to the station', () => {

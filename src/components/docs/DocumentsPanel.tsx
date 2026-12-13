@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState, type ChangeEvent } from 'react';
-import { Download, RefreshCw, Trash2, Upload } from 'lucide-react';
+import { RefreshCw, Trash2, Upload } from 'lucide-react';
 import { Button } from '../common/Button';
+import { FIELD_CLASS, FIELD_LABEL_CLASS } from '../common/fieldStyles';
 import { Modal, preventRepeatedEnter } from '../common/Modal';
-import { toneText } from '../coding/ui';
 import { ApiError } from '../../services/api';
 import { errorCode } from '../../services/coding';
 import {
@@ -17,30 +17,41 @@ import {
   UPLOAD_ACCEPT,
 } from '../../services/artifacts';
 import type { ArtifactView } from '../../types/artifacts';
-import { documentStatus, documentTypeLabel, sizeText } from './format';
+import type { DocumentRuntime, RuntimeOrigin } from '../../types/documents';
+import { CheckAgain } from './CheckAgain';
+import { DOCUMENT_FILTERS, type DocumentFilter } from './documentCommands';
+import { ARCHIVED_NOTE_ID, DOCUMENTS_TITLE_ID, DocumentRow, NOT_TASK_EDITOR, type ToolsBlock } from './DocumentRow';
+import { isGenerationSource, matchesFilter } from './format';
+import { useDocumentRuntime } from './hooks';
+import { DOUBLE_RUNTIME_NOTE, runtimeBlock, runtimeOrigin, runtimeReason } from './jobs';
 
+export { ARCHIVED_NOTE_ID, DOCUMENTS_TITLE_ID, NOT_TASK_EDITOR };
 export const DOCUMENTS_TITLE = 'Documents';
 export const UPLOAD_DOCUMENT = 'Upload document';
 export const DROP_ZONE_TEXT = 'Drop a file here, or select this area to choose one.';
 export const UPLOAD_HINT = 'PDF, DOCX, PNG, JPEG, TIFF or WebP, up to 25 MB.';
 /**
- * Step 1a stores and returns files only. Read, Convert to Markdown and OCR are not shown until the
- * next step adds the document container; this line says so instead.
+ * Step 1b: what the document tools do and where their results go. The container has no network.
+ * When the server runs the labelled offline double, DOUBLE_RUNTIME_NOTE is shown instead (G27).
  */
 export const CONTAINER_NOTE =
-  'Builder stores each file as uploaded. Reading, converting to Markdown and OCR need the document container (coming in the next step).';
+  'Builder stores each file as uploaded. Read, Convert to Markdown and OCR run in the network-off document container; the Markdown and OCR text they make are listed here as new documents.';
 export const READ_ONLY_NOTE = "Only this task's creator and assigned builder can upload or delete documents.";
 /** The page's own reason for controls an archived task disables (the server answers 409 task_archived). */
 export const ARCHIVED_NOTE = 'Restore the archived task first.';
 export const CANDIDATE_NOTE = 'Documents are available to builder accounts.';
 export const EMPTY_TEXT = 'No documents are stored with this task yet.';
+export const FILTER_EMPTY = 'No listed document matches this filter.';
+export const FILTER_LABEL = 'Show';
 export const UNCERTAIN_UPLOAD =
   'It may have been stored: refresh the list before trying again. Choosing the same file again reuses its request key, so it is stored only once.';
 
-export const DOCUMENTS_TITLE_ID = 'documents-title';
 export const UPLOAD_BUTTON_ID = 'documents-upload';
 export const DROP_INPUT_ID = 'documents-drop-input';
-export const ARCHIVED_NOTE_ID = 'documents-archived';
+export const FILTER_ID = 'documents-filter';
+/** The reason line that disabled document tools point to (aria-describedby). */
+export const TOOLS_REASON_ID = 'documents-tools-reason';
+const CHECK_ID = 'documents-runtime-check';
 const DROP_TEXT_ID = 'documents-drop-text';
 const DROP_HINT_ID = 'documents-drop-hint';
 const REFRESH_ID = 'documents-refresh';
@@ -60,12 +71,34 @@ type ListState =
 
 type Message = { tone: 'error' | 'notice'; text: string };
 
-/** A document's own ids: its buttons and the status that explains a disabled Download. */
-const itemIds = (id: string) => ({
-  download: `document-download-${id}`,
-  remove: `document-delete-${id}`,
-  status: `document-status-${id}`,
-});
+/**
+ * Why document jobs cannot start here, in order: a reader who is not a task editor (the server's
+ * 403 text), an archived task (409), then the document container (the server's reason, verbatim).
+ */
+export function toolsBlock(canEdit: boolean, archived: boolean, runtime: Parameters<typeof runtimeBlock>[0]): ToolsBlock | null {
+  if (!canEdit) return { text: NOT_TASK_EDITOR, id: TOOLS_REASON_ID };
+  if (archived) return { text: ARCHIVED_NOTE, id: ARCHIVED_NOTE_ID };
+  const reason = runtimeBlock(runtime);
+  return reason ? { text: reason, id: TOOLS_REASON_ID } : null;
+}
+
+/**
+ * The panel's one line on where its tools run (review fix G27): the offline double's sentence when
+ * the server runs the double, otherwise the container's. Never both.
+ */
+export function documentsNote(origin: RuntimeOrigin | null): { text: string; double: boolean } {
+  return origin === 'offline_test_double' ? { text: DOUBLE_RUNTIME_NOTE, double: true } : { text: CONTAINER_NOTE, double: false };
+}
+
+/**
+ * The list after a job finished (review fix G29): the first page as the server sends it now, then
+ * every document already loaded below it, in order. Rows loaded with "Show more documents" stay
+ * mounted, with their job lines and readers; the cursor after the last loaded document still holds.
+ */
+export function refreshedItems(loaded: ArtifactView[], firstPage: ArtifactView[]): ArtifactView[] {
+  const fresh = new Set(firstPage.map((item) => item.id));
+  return [...firstPage, ...loaded.filter((item) => !fresh.has(item.id))];
+}
 
 /** The confirmation before a soft delete, on the shared Modal (focus trap, Escape, focus return). */
 export function DeleteDocumentDialog({
@@ -116,10 +149,13 @@ export function DeleteDocumentDialog({
 }
 
 /**
- * The Documents tab of a task's records (WS7 step 1a): the documents stored with this task, each
- * with its name, type, size and status, and Download. Task editors (its creator and assigned
- * builder) also see Upload document, a keyboard-reachable drop zone and Delete; the server decides
- * every request and its refusal text is shown as it is. A candidate account sees only a note.
+ * The Documents tab of a task's records (WS7 steps 1a and 1b): the documents stored with this task,
+ * each with its name, type, size, pages and status; Download; and, by type, Read, Convert to
+ * Markdown and OCR, which run in the document container (the server's reason is shown when it is
+ * not available). Task editors (its creator and assigned builder) also see Upload document, a
+ * keyboard-reachable drop zone and Delete, and start jobs; a mentor reads stored text and downloads.
+ * A type filter (the /docx, /pdf, /ocr and /html commands set it) narrows the list. The server
+ * decides every request and its refusal text is shown as it is. A candidate account sees a note.
  */
 export function DocumentsPanel({
   taskId,
@@ -127,19 +163,28 @@ export function DocumentsPanel({
   candidate = false,
   archived = false,
   initialItems,
+  initialRuntime,
+  filter: controlledFilter,
+  onFilterChange,
 }: {
   taskId: string;
   /** The task's creator or assigned builder. Others read the list and download. */
   canEdit: boolean;
   /**
-   * The task is archived: its documents can still be listed and downloaded, but Upload document
-   * and Delete are disabled with the page's reason until the task is restored (review finding F4).
+   * The task is archived: its documents can still be listed, read and downloaded, but Upload
+   * document, Delete and new document jobs are disabled with the page's reason until the task is
+   * restored (review finding F4).
    */
   archived?: boolean;
   /** Candidate accounts have no document tools (the server answers 403); nothing is requested. */
   candidate?: boolean;
   /** Documents to start from, for rendering without a server (static tests); the panel still loads. */
   initialItems?: ArtifactView[];
+  /** The runtime to start from, for rendering without a server (static tests). */
+  initialRuntime?: DocumentRuntime;
+  /** The type filter, when the page owns it (the document commands set it); otherwise the panel does. */
+  filter?: DocumentFilter;
+  onFilterChange?: (filter: DocumentFilter) => void;
 }) {
   const [list, setList] = useState<ListState>(
     initialItems ? { status: 'ready', items: initialItems, nextCursor: null } : { status: 'loading' },
@@ -151,6 +196,16 @@ export function DocumentsPanel({
   const [pendingDelete, setPendingDelete] = useState<ArtifactView | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState('');
+  const [readerId, setReaderId] = useState<string | null>(null);
+  const [ownFilter, setOwnFilter] = useState<DocumentFilter>('all');
+  const filter = controlledFilter ?? ownFilter;
+  const setFilter = (value: DocumentFilter) => {
+    setOwnFilter(value);
+    onFilterChange?.(value);
+  };
+  // Every builder account reads the runtime (G27): editors to start jobs, and everyone to see
+  // whether results come from the container or the labelled offline double.
+  const [runtime, refreshRuntime, checkingRuntime] = useDocumentRuntime(!candidate, initialRuntime);
   const live = useRef(true);
   const sequence = useRef(0);
   const listRef = useRef(list);
@@ -159,7 +214,8 @@ export function DocumentsPanel({
   // The control to give keyboard focus back to after the request it started (it was disabled meanwhile).
   const focusAfter = useRef<string | null>(null);
 
-  const load = async (cursor: string | null = null) => {
+  /** Reads a page of the list; `keepLoaded` (after a job) keeps every document already loaded (G29). */
+  const load = async (cursor: string | null = null, keepLoaded = false) => {
     const seq = ++sequence.current;
     setRefreshing(true);
     if (listRef.current.status !== 'ready') setList({ status: 'loading' });
@@ -167,6 +223,8 @@ export function DocumentsPanel({
       const page = await listArtifacts({ taskId, cursor });
       if (!live.current || seq !== sequence.current) return;
       setList((current) => {
+        if (keepLoaded && !cursor && current.status === 'ready')
+          return { status: 'ready', items: refreshedItems(current.items, page.items), nextCursor: current.nextCursor };
         const kept = cursor && current.status === 'ready' ? current.items : [];
         const seen = new Set(kept.map((item) => item.id));
         return {
@@ -236,6 +294,8 @@ export function DocumentsPanel({
             : current,
         );
       } else void load();
+      // A new upload is always shown: a filter that would hide it is cleared.
+      if (!matchesFilter(stored, filter)) setFilter('all');
       setMessage({ tone: 'notice', text: `Uploaded ${stored.original_name}.` });
     } catch (error) {
       if (!live.current) return;
@@ -253,7 +313,7 @@ export function DocumentsPanel({
   };
 
   const download = async (item: ArtifactView) => {
-    startFrom(itemIds(item.id).download);
+    startFrom(`document-download-${item.id}`);
     setDownloading(item.id);
     setMessage(null);
     try {
@@ -281,6 +341,7 @@ export function DocumentsPanel({
       await deleteArtifact(item.id);
       if (!live.current) return;
       forget(item.id);
+      if (readerId === item.id) setReaderId(null);
       setPendingDelete(null);
       setMessage({ tone: 'notice', text: `Deleted ${item.original_name}.` });
     } catch (error) {
@@ -288,6 +349,7 @@ export function DocumentsPanel({
       if (error instanceof ApiError && error.status === 404) {
         // Listed a moment ago: it was deleted meanwhile (perhaps by a lost earlier answer) or is out of reach.
         forget(item.id);
+        if (readerId === item.id) setReaderId(null);
         setPendingDelete(null);
         setMessage({
           tone: 'notice',
@@ -310,6 +372,16 @@ export function DocumentsPanel({
 
   const off = list.status === 'off';
   const uploads = canEdit && !off;
+  const block = toolsBlock(canEdit, archived, runtime);
+  const origin = runtimeOrigin(runtime);
+  const note = documentsNote(origin);
+  // "Check again" goes beside the container's own reason (G30), not the mentor or archived lines.
+  const recheckable = canEdit && !archived && runtimeReason(runtime) !== null;
+  // C4: a generation's stored source is the server's working input, never listed as a document.
+  const items = list.status === 'ready' ? list.items.filter((item) => !isGenerationSource(item)) : [];
+  const byId = new Map(items.map((item) => [item.id, item]));
+  const parentOf = (item: ArtifactView) => (item.parent_artifact_id ? (byId.get(item.parent_artifact_id) ?? null) : null);
+  const shown = items.filter((item) => matchesFilter(item, filter, parentOf(item)));
   return (
     <div className={sheet}>
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -317,7 +389,9 @@ export function DocumentsPanel({
           <h3 id={DOCUMENTS_TITLE_ID} tabIndex={-1} className="text-lg font-semibold text-white">
             {DOCUMENTS_TITLE}
           </h3>
-          {!off && <p className="mt-1 max-w-prose text-sm text-surface-300">{CONTAINER_NOTE}</p>}
+          {!off && (
+            <p className={`mt-1 max-w-prose text-sm ${note.double ? 'font-medium text-amber-300' : 'text-surface-300'}`}>{note.text}</p>
+          )}
         </div>
         <div className="flex flex-wrap gap-2">
           {uploads && (
@@ -343,6 +417,7 @@ export function DocumentsPanel({
             onClick={() => {
               startFrom(REFRESH_ID);
               setMessage(null);
+              refreshRuntime();
               void load();
             }}
           >
@@ -380,6 +455,16 @@ export function DocumentsPanel({
         </div>
       )}
       {!canEdit && !off && <p className="mt-3 max-w-prose text-sm text-surface-300">{READ_ONLY_NOTE}</p>}
+      {!off && block?.id === TOOLS_REASON_ID && (
+        <p id={TOOLS_REASON_ID} className="mt-3 max-w-prose text-sm text-surface-300">
+          {block.text}
+        </p>
+      )}
+      {!off && block?.id === TOOLS_REASON_ID && recheckable && (
+        <div className="mt-1">
+          <CheckAgain id={CHECK_ID} describedBy={TOOLS_REASON_ID} checking={checkingRuntime} onCheck={refreshRuntime} />
+        </div>
+      )}
 
       {uploading && (
         <p role="status" className={`mt-4 ${statusClass}`}>
@@ -407,78 +492,53 @@ export function DocumentsPanel({
           {list.message}
         </p>
       )}
+      {list.status === 'ready' && (
+        <div className="mt-4 flex flex-wrap items-center gap-2">
+          <label htmlFor={FILTER_ID} className={FIELD_LABEL_CLASS}>
+            {FILTER_LABEL}
+          </label>
+          <select
+            id={FILTER_ID}
+            value={filter}
+            onChange={(event) => setFilter(event.target.value as DocumentFilter)}
+            className={`${FIELD_CLASS} w-auto py-1.5`}
+          >
+            {DOCUMENT_FILTERS.map(([value, label]) => (
+              <option key={value} value={value}>
+                {label}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
       {list.status === 'ready' &&
-        (list.items.length === 0 ? (
+        (items.length === 0 ? (
           <p className="mt-4 rounded-lg border border-dashed border-surface-700 p-4 text-sm text-surface-300">{EMPTY_TEXT}</p>
+        ) : shown.length === 0 ? (
+          <p className="mt-4 rounded-lg border border-dashed border-surface-700 p-4 text-sm text-surface-300">{FILTER_EMPTY}</p>
         ) : (
           <ul id={DOCUMENTS_LIST_ID} aria-labelledby={DOCUMENTS_TITLE_ID} className="mt-4 divide-y divide-surface-800 border-t border-surface-800">
-            {list.items.map((item) => {
-              const ids = itemIds(item.id);
-              const status = documentStatus(item.status);
-              const stored = item.status === 'ready';
-              return (
-                <li
-                  key={item.id}
-                  data-artifact-id={item.id}
-                  className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-3"
-                >
-                  <div className="min-w-0 flex-1">
-                    <p className="break-all text-base font-medium text-surface-100">{item.original_name}</p>
-                    <dl className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-sm">
-                      <div className="flex gap-x-1.5">
-                        <dt className="text-surface-400">Type</dt>
-                        <dd className="text-surface-200">{documentTypeLabel(item.media_type)}</dd>
-                      </div>
-                      <div className="flex gap-x-1.5">
-                        <dt className="text-surface-400">Size</dt>
-                        <dd className="text-surface-200">{sizeText(item.bytes)}</dd>
-                      </div>
-                      <div className="flex gap-x-1.5">
-                        <dt className="text-surface-400">Status</dt>
-                        <dd id={ids.status} className={toneText[status.tone]}>
-                          {status.text}
-                        </dd>
-                      </div>
-                    </dl>
-                  </div>
-                  <div className="flex flex-wrap gap-2">
-                    <Button
-                      id={ids.download}
-                      type="button"
-                      size="sm"
-                      variant="secondary"
-                      icon={<Download aria-hidden="true" className="h-4 w-4" />}
-                      loading={downloading === item.id}
-                      // One download at a time; a file that is not stored cannot be downloaded.
-                      disabled={!stored || (downloading !== null && downloading !== item.id)}
-                      aria-label={`Download ${item.original_name}`}
-                      aria-describedby={stored ? undefined : ids.status}
-                      onClick={() => void download(item)}
-                    >
-                      Download
-                    </Button>
-                    {canEdit && (
-                      <Button
-                        id={ids.remove}
-                        type="button"
-                        size="sm"
-                        variant="danger-outline"
-                        icon={<Trash2 aria-hidden="true" className="h-4 w-4" />}
-                        aria-label={`Delete ${item.original_name}`}
-                        disabled={archived}
-                        aria-describedby={archived ? ARCHIVED_NOTE_ID : undefined}
-                        onClick={() => {
-                          setDeleteError('');
-                          setPendingDelete(item);
-                        }}
-                      >
-                        Delete
-                      </Button>
-                    )}
-                  </div>
-                </li>
-              );
-            })}
+            {shown.map((item) => (
+              <DocumentRow
+                key={item.id}
+                item={item}
+                parent={parentOf(item)}
+                canEdit={canEdit}
+                archived={archived}
+                block={block}
+                origin={origin}
+                reading={readerId === item.id}
+                downloading={downloading}
+                onDownload={(target) => void download(target)}
+                onDelete={(target) => {
+                  setDeleteError('');
+                  setPendingDelete(target);
+                }}
+                onRead={(target) => setReaderId(target.id)}
+                onCloseReader={() => setReaderId(null)}
+                onChanged={() => void load(null, true)}
+              />
+            ))}
           </ul>
         ))}
       {list.status === 'ready' && list.nextCursor && (

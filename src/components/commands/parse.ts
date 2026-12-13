@@ -1,5 +1,12 @@
 import { UNKNOWN_COMMAND_TEXT } from '../../services/commands';
+import { documentCommandRefusal, isDocumentCommand, type DocumentCommand } from '../docs/documentCommands';
 import type { CommandContextRef, CommandInfo, ParsedInput } from '../../types/commands';
+
+/**
+ * Commands the browser handles itself, also before the registry has loaded: /help, and from Stage 2
+ * part 1b the document commands /docx, /pdf, /ocr and /html (deviation D1: no agent runtime yet).
+ */
+const BROWSER_COMMANDS: ReadonlySet<string> = new Set(['help', 'docx', 'pdf', 'ocr', 'html']);
 
 /*
  * The command grammar (Stage 1 contract 2.16.4), mirrored from the server's `parse.py`, whose answer
@@ -73,7 +80,7 @@ export const reasonsText = (command: Pick<CommandInfo, 'unavailable_reasons'>) =
 export type InputPlan =
   | { kind: 'empty' }
   | { kind: 'text'; text: string }
-  /** A `ui` command the browser handles itself (only /help in Stage 1). */
+  /** A `ui` command the browser handles itself: /help, and the document commands (Stage 2 part 1b). */
   | { kind: 'ui'; name: string; prompt: string }
   | { kind: 'invoke'; name: string; prompt: string }
   /** Refused here, never sent anywhere. */
@@ -83,22 +90,24 @@ export type InputPlan =
 export type PlannedCommand = Pick<CommandInfo, 'name' | 'handler'> & Partial<Pick<CommandInfo, 'available' | 'unavailable_reasons'>>;
 
 /**
- * Why a `ui` command other than /help cannot run from a message box, in the server's words where it
- * gave them ("/skills: needs WS5."). The browser handles only /help in Stage 1.
+ * Why a `ui` command the browser does not handle (or one that is unavailable) cannot run from a
+ * message box, in the server's words where it gave them ("/skills: needs WS5.", "/pdf: Document
+ * tools are switched off on this server.").
  */
 export function uiCommandRefusal(command: PlannedCommand): string {
   const reasons = command.unavailable_reasons?.length ? reasonsText({ unavailable_reasons: command.unavailable_reasons }) : '';
   return reasons
-    ? `/${command.name}: ${reasons}. Nothing was sent.`
+    ? `/${command.name}: ${reasons.replace(/\.+$/, '')}. Nothing was sent.`
     : `/${command.name} runs in the browser, but not from this box yet. Nothing was sent.`;
 }
 
 /**
  * Decides what a raw message does. Unknown commands are refused locally and never sent (not to the
- * model, not to the command API). Known commands are sent to the command API, whose answer decides;
- * /help is handled in the browser, and any other `ui` command (/skills, /mcp, /context) is refused
- * here with its own reason. `commands` is the registry as listed (null when it has not loaded: then
- * the grammar alone decides and the server refuses unknown names).
+ * model, not to the command API). Known commands are sent to the command API, whose answer decides.
+ * /help and the available document commands (/docx, /pdf, /ocr, /html) are handled in the browser;
+ * any other `ui` command (/skills, /mcp, /context), or a document command the server lists as
+ * unavailable, is refused here with its own reason. `commands` is the registry as listed (null when
+ * it has not loaded: then the grammar alone decides and the server refuses unknown names).
  */
 export function planInput(raw: string, commands: PlannedCommand[] | null): InputPlan {
   if (!raw.trim()) return { kind: 'empty' };
@@ -106,9 +115,10 @@ export function planInput(raw: string, commands: PlannedCommand[] | null): Input
   if (parsed.kind === 'text') return { kind: 'text', text: parsed.text };
   if (parsed.kind === 'unknown') return { kind: 'refuse', text: UNKNOWN_COMMAND_TEXT };
   const listed = commands?.find((command) => command.name === parsed.name);
-  const handler = listed?.handler ?? (parsed.name === 'help' ? 'ui' : 'server');
+  const handler = listed?.handler ?? (BROWSER_COMMANDS.has(parsed.name) ? 'ui' : 'server');
   if (handler !== 'ui') return { kind: 'invoke', name: parsed.name, prompt: parsed.prompt };
   if (parsed.name === 'help') return { kind: 'ui', name: parsed.name, prompt: parsed.prompt };
+  if (isDocumentCommand(parsed.name) && listed?.available !== false) return { kind: 'ui', name: parsed.name, prompt: parsed.prompt };
   return { kind: 'refuse', text: uiCommandRefusal(listed ?? { name: parsed.name, handler }) };
 }
 
@@ -119,6 +129,12 @@ export interface InputHandlers {
   refuse: (text: string) => void;
   /** Opens the palette's help view (/help is handled in the browser). */
   help: (query: string) => void;
+  /**
+   * A document command (/docx, /pdf, /ocr, /html) on a page that handles it (the task command bar):
+   * resolves whether the input may be cleared. Without it the command is refused here with its
+   * plain reason, and nothing is sent anywhere.
+   */
+  document?: (name: DocumentCommand, prompt: string) => boolean | Promise<boolean>;
   /** Plain text; without it plain text is refused with `textRefusal`. */
   text?: (text: string) => void | Promise<void>;
   textRefusal?: string;
@@ -126,8 +142,9 @@ export interface InputHandlers {
 
 /**
  * Acts on a submitted message with the plan above: unknown commands are refused locally (never sent
- * to the model or the command API), /help opens the palette, other commands go to `run`. Resolves
- * whether the input may be cleared. Shared by the Builder Workspace box and the task command bar.
+ * to the model or the command API), /help opens the palette, a document command goes to `document`
+ * (or is refused where no page handles it), other commands go to `run`. Resolves whether the input
+ * may be cleared. Shared by the Builder Workspace box and the task command bar.
  */
 export async function submitInput(
   raw: string,
@@ -142,8 +159,13 @@ export async function submitInput(
       handlers.refuse(plan.text);
       return false;
     case 'ui':
-      handlers.help(plan.prompt);
-      return true;
+      if (plan.name === 'help') {
+        handlers.help(plan.prompt);
+        return true;
+      }
+      if (isDocumentCommand(plan.name) && handlers.document) return handlers.document(plan.name, plan.prompt);
+      handlers.refuse(documentCommandRefusal(plan.name, plan.prompt));
+      return false;
     case 'invoke':
       return handlers.run(plan.name, plan.prompt);
     case 'text':
