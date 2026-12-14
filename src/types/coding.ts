@@ -1,3 +1,33 @@
+export interface SumScriptConstraint {
+  left: string;
+  operator: '==' | '!=' | '>' | '<' | '>=' | '<=';
+  right: unknown;
+}
+
+export interface SumScriptDecision {
+  decision_id: string;
+  trace_id: string;
+  intent: 'TransferFunds';
+  actors: Record<string, unknown>;
+  constraints: SumScriptConstraint[];
+  context: Record<string, unknown>;
+  timestamp: string;
+}
+
+export interface SumScriptValidationResult {
+  status: 'validated';
+  execution_id: string;
+  trace_id: string;
+  steps: unknown[];
+  constraints: unknown[];
+  cet_hash: string;
+  forwarding: Record<string, unknown>;
+  enforcement: Record<string, unknown>;
+  validation: Record<string, unknown>;
+  execution_invoked: false;
+  canonical_evidence: false;
+}
+
 export interface CodingCommand {
   id: string;
   language: string;
@@ -24,6 +54,12 @@ export interface CodingCapabilities {
   models: { id: string; provider: string; model: string; version: string; configured: boolean }[];
   agent?: { id: string; version: string; supervisor: string; registry_status: string };
   toolchains: { language: string; status: string; authority_ref: string | null }[];
+  sumscript_validator?: {
+    status: string;
+    workflow: string;
+    execute_route_called: false;
+    live_verified: boolean;
+  };
   integration_status: { component: string; status: string; live_verified: boolean }[];
   blockers: { code: string; message: string }[];
   real_world_execution: false;

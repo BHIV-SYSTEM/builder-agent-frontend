@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button } from '../components/common/Button';
 import { CodingEvidence } from '../components/editor/CodingEvidence';
+import { SumScriptValidator } from '../components/editor/SumScriptValidator';
 import { useAuth } from '../context/AuthContext';
 import { codingApi, codingStatus } from '../services/coding';
 import type { CodingCapabilities, CodingRun, CodingRunSummary } from '../types/coding';
@@ -123,6 +124,7 @@ export function CodingPage() {
         <div className="flex flex-wrap gap-3">{capabilities.toolchains.map(tool => <p key={tool.language} className="rounded border border-surface-700 px-3 py-2 text-sm">{tool.language}: {tool.status.replace(/_/g, ' ')}</p>)}</div>
         <details><summary className="cursor-pointer">BHIV integration status</summary><ul className="grid sm:grid-cols-2 gap-2 mt-3 text-sm">{capabilities.integration_status.map(item => <li key={item.component}>{item.component}: {item.status.replace(/_/g, ' ')}</li>)}</ul></details>
       </section>
+      <SumScriptValidator key={user?.id || 'anonymous'} runtimeEnabled={capabilities.enabled} status={capabilities.sumscript_validator?.status} liveVerified={capabilities.sumscript_validator?.live_verified} />
       <div className="grid lg:grid-cols-[minmax(0,2fr)_minmax(16rem,1fr)] gap-6">
         <form className={panel} onSubmit={event => {
           event.preventDefault();

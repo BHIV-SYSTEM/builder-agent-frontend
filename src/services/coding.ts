@@ -1,5 +1,12 @@
 import { apiRequest, ApiError, getApiBaseUrl } from './api';
-import type { CodingAssignment, CodingCapabilities, CodingRun, CodingRunSummary } from '../types/coding';
+import type {
+  CodingAssignment,
+  CodingCapabilities,
+  CodingRun,
+  CodingRunSummary,
+  SumScriptDecision,
+  SumScriptValidationResult,
+} from '../types/coding';
 
 type Pending = { key: string; body: unknown };
 const pending = new Map<string, Pending>();
@@ -43,6 +50,13 @@ const post = (run: CodingRun, action: string, data: unknown) =>
 
 export const codingApi = {
   capabilities: () => apiRequest<CodingCapabilities>('/coding/capabilities'),
+  compileValidateSumScript: (body: SumScriptDecision) =>
+    apiRequest<SumScriptValidationResult>('/coding/sumscript/compile-validate', {
+      method: 'POST',
+      body: JSON.stringify(body),
+      // The backend runs up to five sequential loopback stages (max 30s each).
+      timeoutMs: 160_000,
+    }),
   list: () => apiRequest<CodingRunSummary[]>('/coding/runs'),
   get: (id: string) => apiRequest<CodingRun>(path(id)),
   create: (actor: string, body: CodingAssignment) => repeatable(actor, 'create', '/coding/runs', body),
