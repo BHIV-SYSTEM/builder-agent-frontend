@@ -136,3 +136,12 @@ export interface CodingRun extends Omit<CodingRunSummary, 'task_ref' | 'reposito
     pmc_closure: string;
   };
 }
+
+export interface CodingEvidenceReport {
+  schema_version: string;
+  canonical: boolean;
+  destination: string;
+  review_target_sha256: string;
+  sha256: string;
+  run: { id: string; revision: number; status: string };
+}

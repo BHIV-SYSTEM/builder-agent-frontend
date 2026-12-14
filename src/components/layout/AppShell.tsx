@@ -16,6 +16,19 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
 
   const getPageTitle = (pathname: string): string => {
     if (pathname.startsWith('/tasks')) return 'Task Workspace';
+    const codingTitles: Record<string, string> = {
+      '/coding/create': 'Create Coding Task',
+      '/coding/workspace': 'Agent Workspace',
+      '/coding/inspection': 'Repository Inspection',
+      '/coding/changes': 'Code Changes / Git Diff',
+      '/coding/logs': 'Execution Logs',
+      '/coding/tests': 'Test Results',
+      '/coding/review': 'Human Review',
+      '/coding/evidence': 'Evidence Reports',
+      '/coding': 'Agent Workspace',
+      '/developer-tools/decision-validator': 'Developer Tools / Decision Validator',
+    };
+    if (codingTitles[pathname]) return codingTitles[pathname];
     switch (pathname) {
       case '/':
         return 'Developer Dashboard';

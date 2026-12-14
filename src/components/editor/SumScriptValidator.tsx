@@ -115,7 +115,7 @@ export function SumScriptValidator({ runtimeEnabled, status, liveVerified }: Sum
         <input type="checkbox" className="mt-1" checked={confirmed} onChange={event => setConfirmed(event.target.checked)} />
         <span>I confirm this is synthetic development data and understand the validator may record forwarding/enforcement stages locally.</span>
       </label>
-      {!runtimeEnabled && <p className="text-sm text-amber-300">The backend Coding Runtime gate is disabled. Enable it in development/test before submitting.</p>}
+      {!runtimeEnabled && <p className="text-sm text-amber-300">The backend reports submissions are disabled. The runtime gate stays closed until its configuration and isolation controls are verified.</p>}
       <Button type="submit" disabled={busy || !runtimeEnabled || !confirmed}>{busy ? 'Compiling and validating...' : 'Compile, forward and validate locally'}</Button>
     </form>
 

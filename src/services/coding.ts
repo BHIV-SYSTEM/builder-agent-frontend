@@ -1,6 +1,7 @@
 import { apiRequest, ApiError, getApiBaseUrl } from './api';
 import type {
   CodingAssignment,
+  CodingEvidenceReport,
   CodingCapabilities,
   CodingRun,
   CodingRunSummary,
@@ -66,7 +67,7 @@ export const codingApi = {
   cancel: (run: CodingRun) => post(run, 'cancel', revision(run)),
   review: (run: CodingRun, decision: string, comment: string) => post(run, 'review', { ...revision(run), decision, comment }),
   revise: (actor: string, run: CodingRun, goal: string) => repeatable(actor, run.id + ':revise', path(run.id) + '/revise', { ...revision(run), goal }),
-  evidence: (run: CodingRun) => apiRequest<unknown>(path(run.id) + '/evidence'),
+  evidence: (run: CodingRun) => apiRequest<CodingEvidenceReport>(path(run.id) + '/evidence'),
   dataset: () => apiRequest<unknown>('/coding/evaluation/dataset'),
 };
 

@@ -36,6 +36,7 @@ const SettingsPage = lazy(() =>
   import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage })),
 );
 const CodingPage = lazy(() => import('./pages/CodingPage').then((m) => ({ default: m.CodingPage })));
+const DecisionValidatorPage = lazy(() => import('./pages/DecisionValidatorPage').then((m) => ({ default: m.DecisionValidatorPage })));
 const TasksPage = lazy(() => import('./pages/TasksPage').then((m) => ({ default: m.TasksPage })));
 const NewTaskPage = lazy(() =>
   import('./pages/TasksPage').then((m) => ({ default: m.NewTaskPage })),
@@ -82,7 +83,9 @@ export default function App() {
                 <Route path="/sandbox" element={<SandboxPage />} />
                 <Route path="/testing" element={<TestingPage />} />
                 <Route path="/history" element={<HistoryPage />} />
-                <Route path="/coding" element={<CodingPage />} />
+                <Route path="/coding" element={<Navigate to="/coding/workspace" replace />} />
+                <Route path="/coding/:section" element={<CodingPage />} />
+                <Route path="/developer-tools/decision-validator" element={<DecisionValidatorPage />} />
               </Route>
               <Route path="/settings" element={<SettingsPage />} />
               <Route path="*" element={<Navigate to="/" replace />} />
