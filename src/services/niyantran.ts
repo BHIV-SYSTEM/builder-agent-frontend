@@ -17,6 +17,7 @@ import type {
   NiyantranSubmitRequest,
   NiyantranTaskStatus,
   ParikshakResult,
+  StoryCount,
 } from '../types/niyantran';
 
 /*
@@ -558,6 +559,7 @@ function readinessOf(value: unknown): NiyantranReadiness | null {
   const ready = record(value);
   if (!ready) return null;
   const next = lower(text(ready.next_action));
+  const stories = storyCountOf(ready.stories);
   return {
     accepted_coding_run_id: text(ready.accepted_coding_run_id),
     next_action: next === 'submission' || next === 'resubmission' ? next : null,
@@ -566,7 +568,17 @@ function readinessOf(value: unknown): NiyantranReadiness | null {
     blockers: Array.isArray(ready.blockers)
       ? ready.blockers.map(text).filter((item): item is string => item !== null)
       : [],
+    ...(stories ? { stories } : {}),
   };
+}
+
+/** D-A15's `stories` view ({accepted, total, text}), or null when it is missing or malformed. */
+export function storyCountOf(value: unknown): StoryCount | null {
+  const count = record(value);
+  if (!count) return null;
+  const words = text(count.text);
+  if (typeof count.accepted !== 'number' || typeof count.total !== 'number' || !words) return null;
+  return { accepted: count.accepted, total: count.total, text: words };
 }
 
 export function normalizeActionResult(raw: unknown): NiyantranActionResult {
@@ -859,6 +871,8 @@ export const READINESS_TEXT: Record<string, string> = {
   completion_not_verified:
     'The accepted coding run is not verified by a container run (or a labelled test double the server allows), so it cannot be submitted.',
   honesty_block_present: 'The accepted coding run has an honesty block, so it cannot be submitted.',
+  spec_stories_not_accepted:
+    "Every story of the task's approved spec needs an accepted run of its current content, verified from real container evidence and accepted by its distinct reviewer, before submitting.",
 };
 export const readinessText = (code: string) => READINESS_TEXT[code] ?? `Not ready: ${code.replace(/_/g, ' ')}.`;
 
@@ -880,7 +894,10 @@ export function submitGate(input: GateInput & { runs: RunsView }): SubmitGate {
     for (const code of readiness.blockers) {
       // The link check above already explains a missing or expired link.
       if (code === 'niyantran_link_required' && input.integration && !linkUsable(input.integration)) continue;
-      reasons.add(readinessText(code));
+      // D-A15: the server's "N of M stories accepted" comes first when it sent the count.
+      if (code === 'spec_stories_not_accepted' && readiness.stories)
+        reasons.add(`${readiness.stories.text}. ${readinessText(code)}`);
+      else reasons.add(readinessText(code));
     }
     const allowed = action === 'resubmission' ? readiness.can_resubmit : readiness.can_submit;
     if (!allowed && !readiness.blockers.length)

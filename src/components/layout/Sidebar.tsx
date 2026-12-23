@@ -22,6 +22,7 @@ import {
   ShieldQuestion,
   ClipboardList,
   Bot,
+  ListChecks,
   X,
   type LucideIcon,
 } from 'lucide-react';
@@ -53,8 +54,9 @@ interface NavGroup {
   items: NavItem[];
 }
 
-// DOM order is the delivery flow, then the tools and records, then Settings. The first six
-// links are pinned by tests (Task Workspace ... Dashboard).
+// DOM order is the delivery flow, then the tools and records, then Settings. The first eight
+// links are pinned by tests (Task Workspace ... Code Editor); the Decision Validator (Developer
+// Tools, builder accounts only) comes after them.
 const GROUPS: NavGroup[] = [
   {
     label: 'Your work',
@@ -76,6 +78,7 @@ const GROUPS: NavGroup[] = [
       { name: 'Sandbox', to: '/sandbox', icon: Shield },
       { name: 'Testing', to: '/testing', icon: CheckSquare },
       { name: 'History', to: '/history', icon: History },
+      { name: 'Decision Validator', to: '/developer-tools/decision-validator', icon: ListChecks },
     ],
   },
   { label: null, items: [{ name: 'Settings', to: '/settings', icon: Settings }] },

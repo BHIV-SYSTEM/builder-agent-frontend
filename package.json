@@ -11,7 +11,8 @@
     "test:browser": "node tests/browser_smoke.mjs",
     "test:browser:recovery": "node tests/browser_smoke.mjs --schema-recovery",
     "test:browser:daily": "node tests/browser_smoke.mjs --daily",
-    "test:browser:documents": "node tests/browser_smoke.mjs --documents"
+    "test:browser:documents": "node tests/browser_smoke.mjs --documents",
+    "test:browser:specs": "node tests/browser_smoke.mjs --specs"
   },
   "dependencies": {
     "@codemirror/lang-css": "^6.2.1",

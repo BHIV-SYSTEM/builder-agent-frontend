@@ -1,5 +1,20 @@
 import { apiRequest, ApiError, getApiBaseUrl } from './api';
-import type { CodingAssignment, CodingCapabilities, CodingExecutionEvent, CodingFailureDetails, CodingRun, CodingRunSummary } from '../types/coding';
+import type {
+  CodingAssignment,
+  CodingCapabilities,
+  CodingExecutionEvent,
+  CodingFailureDetails,
+  CodingRun,
+  CodingRunSummary,
+  SumScriptDecision,
+  SumScriptValidationResult,
+} from '../types/coding';
+
+/**
+ * The deadline of the local SUM-SCRIPT decision validator: the backend runs up to five sequential
+ * loopback stages (a health check, compile, forward, enforce, validate), each at most 30 s.
+ */
+export const SUMSCRIPT_TIMEOUT_MS = 160000;
 
 type Pending = { key: string; body: unknown };
 /**
@@ -102,6 +117,18 @@ export const codingApi = {
   /** Proposed TANTRA execution_event mapping. Export only: nothing is sent anywhere. */
   executionEvent: (id: string) => apiRequest<CodingExecutionEvent>(path(id) + '/execution-event'),
   dataset: () => apiRequest<unknown>('/coding/evaluation/dataset'),
+  /**
+   * POST /coding/sumscript/compile-validate: the local SUM-SCRIPT decision validator (Developer
+   * Tools). The backend calls only the operator's loopback validator and never its execute route;
+   * the stages may write records to the validator's local store. The route reads no
+   * Idempotency-Key, so none is sent. Answers are read with a tolerant reader (sumscript.ts).
+   */
+  compileValidateSumScript: (body: SumScriptDecision) =>
+    apiRequest<SumScriptValidationResult>('/coding/sumscript/compile-validate', {
+      method: 'POST',
+      body: JSON.stringify(body),
+      timeoutMs: SUMSCRIPT_TIMEOUT_MS,
+    }),
 };
 
 /** The server's machine-readable error code, when it sent one. */

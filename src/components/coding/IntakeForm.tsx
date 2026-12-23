@@ -5,15 +5,18 @@ import { Button } from '../common/Button';
 import { PlacementButtons } from '../commands/CommandButton';
 import { projectsApi } from '../../services/api';
 import { errorText } from '../../services/coding';
+import { getSpecForTask, prefill as storyPrefill } from '../../services/specs';
 import { tasksApi } from '../../services/tasks';
 import { agentRuntimeApi } from '../../services/agentRuntime';
 import type { DataUseView } from '../../types/agentRuntime';
 import type { CodingAssignment, CodingCapabilities, CodingModelProfile } from '../../types/coding';
+import type { StoryPrefill } from '../../types/specs';
 import {
   activeAgents, agentScopeNotes, buildAssignment, creatableRepositories, DEFAULT_NON_GOALS, defaultReviewer, LIMITS,
-  parseAllowedPlaceholders, PLACEHOLDERS_HINT, reviewerOptions, selectableModels, taskPrefill, type TaskPrefill,
+  parseAllowedPlaceholders, PLACEHOLDERS_HINT, reviewerOptions, selectableModels, storyBlockedReason, storyFields, storyNote,
+  storyOutsideRepository, storyScope, taskPrefill, type StoryLoad, type TaskPrefill,
 } from './intake';
-import { fieldClass, hintClass, labelClass } from './ui';
+import { fieldClass, hintClass, labelClass, toneBox, toneText } from './ui';
 
 // The pure parser lives in ./intake with the other intake rules; exported here as well.
 export { parseAllowedPlaceholders } from './intake';
@@ -51,19 +54,73 @@ export function taskTextAllowed(view: DataUseView | null, externalRef?: string |
   return synthetic.includes('task_text') && (!fromNiyantran || synthetic.includes('niyantran_text'));
 }
 
+/** A story run (WS15 step A): what its prefill means. The packet goes to the model in place of the task plan. */
+export const STORY_PREFILL_NOTE = 'The approved story filled in the assignment, its acceptance criteria, what is out of scope and its planned files. The run sends the server’s copy of the story packet to the model instead of the task plan, and the server checks the story again before it plans, approves or runs.';
+/** The same note while task text is withheld (decision 9a): the story's text stays out of the form, so only its planned files were filled in. */
+export const STORY_PREFILL_FILES_ONLY_NOTE = 'The approved story filled in its planned files only. The run sends the server’s copy of the story packet to the model instead of the task plan, and the server checks the story again before it plans, approves or runs.';
+/** Shown when the story's text was not copied (decision 9a); a story run sends the story to the model as its objective. */
+export const STORY_TEXT_WITHHELD_NOTE = 'The story’s text was not copied either, because it is task text (decision 9a). A story run sends the server’s copy of the story to the model as its objective, so with Gemini its plan is refused until the operator confirms a paid tier or marks task text as synthetic.';
+/** Shown when the task has no spec: a story comes from its task's spec. */
+export const NO_SPEC_TEXT = 'This task has no spec, so it has no stories to run.';
+export const STORY_BLOCKERS_ID = 'coding-story-blockers';
+const specTabPath = (id: string) => `/tasks/${encodeURIComponent(id)}?tab=spec`;
+
+/**
+ * The server's prefill of one story for the intake form: the task's spec (GET /specs?task_id=), then
+ * GET /specs/{id}/stories/{key}/prefill. Its blockers are the server's words.
+ */
+export async function loadStoryPrefill(taskId: string, storyKey: string): Promise<StoryPrefill> {
+  const state = await getSpecForTask(taskId);
+  if (!state) throw new Error(NO_SPEC_TEXT);
+  return storyPrefill(state.spec.id, storyKey);
+}
+
+/**
+ * A story run's prefill (WS15 step A, architecture A-16): the story and the packet the run will pin
+ * ("Story S-1.2 · packet … · about … tokens"), and every reason the server gives why it cannot start
+ * yet. Create stays disabled while any is listed. Nothing here is green: a story is a plan, not
+ * verified work.
+ */
+export function StoryRunNotice({ story, taskId, withheld = false }: { story: StoryLoad; taskId: string; withheld?: boolean }) {
+  if (story.status === 'none') return null;
+  if (story.status === 'loading') return <p role="status" className={hintClass}>{`Loading story ${story.key}…`}</p>;
+  if (story.status === 'error') return <div role="alert" className={`space-y-2 rounded-lg border p-3 text-sm ${toneBox.error}`}>
+    <p className="break-words">{`Could not load story ${story.key}: ${story.message}`}</p>
+    <Link to={specTabPath(taskId)} className="inline-block font-medium underline underline-offset-2">Back to the task’s Spec tab</Link>
+  </div>;
+  const { value } = story;
+  return <div data-testid="story-prefill" className="space-y-2 rounded-lg border border-surface-700 bg-surface-800/50 p-3 text-sm text-surface-200">
+    <p className="break-words font-semibold text-white">{storyNote(value)}</p>
+    <p className="text-surface-300">{withheld ? STORY_PREFILL_FILES_ONLY_NOTE : STORY_PREFILL_NOTE}</p>
+    {withheld && <p role="note" className="text-surface-300">{STORY_TEXT_WITHHELD_NOTE}</p>}
+    {value.blockers.length > 0 && <div role="alert" className={`space-y-1 rounded-md border p-3 ${toneBox.warning}`}>
+      <p className="font-medium">{`Story ${value.story_key} cannot start a run yet:`}</p>
+      <ul id={STORY_BLOCKERS_ID} className="list-disc space-y-0.5 pl-5">
+        {value.blockers.map((blocker, index) => <li key={`${blocker.code}-${index}`} className="break-words">{blocker.text}</li>)}
+      </ul>
+    </div>}
+    <Link to={specTabPath(taskId)} className="inline-block text-brand-300 underline-offset-2 hover:underline">Open the task’s Spec tab</Link>
+  </div>;
+}
+
 /**
  * What a task-prefilled run is linked to: the task, its SETU PMC/Niyantran ID when recorded, and the
  * delivery project by name (its ID only when the name cannot be read). The link is a record: the run
- * works on the operator-enrolled repository chosen in the form.
+ * works on the operator-enrolled repository chosen in the form. `storyKey`: the story that prefilled
+ * a story run.
  */
-export function LinkedTaskNotice({ linked, projectName, onManualRun }: { linked: Linked; projectName?: string; onManualRun: () => void }) {
+export function LinkedTaskNotice({ linked, projectName, onManualRun, storyKey }: { linked: Linked; projectName?: string; onManualRun: () => void; storyKey?: string | null }) {
   // A record of what the run is linked to: a quiet sheet (the register ink is kept for actions).
   return <div data-testid="task-prefill" className="space-y-2 rounded-lg border border-surface-700 bg-surface-800/50 p-3 text-sm text-surface-200">
     <p className="flex items-center gap-2 font-semibold text-white"><Link2 aria-hidden="true" className="h-4 w-4 shrink-0 text-surface-400" />Linked to an approved task</p>
     <p className="break-words">{linked.title}, revision {linked.revision}</p>
     {linked.externalRef && <p className="break-words">SETU PMC/Niyantran ID: <span className="font-mono text-[13px] text-white">{linked.externalRef}</span></p>}
     <p className="break-words">Project {projectName || <span className="break-all font-mono text-[13px]">{linked.projectId}</span>}</p>
-    <p className="text-surface-300">The approved plan prefilled the assignment; edit it as needed. The task and project links are recorded with this run. The run reads and changes only the operator-enrolled repository you choose below; accepted changes are not written into this project.</p>
+    <p className="text-surface-300">{storyKey
+      ? linked.taskTextWithheld
+        ? `Story ${storyKey} of the task’s approved spec filled in its planned files; the assignment keeps the task title.`
+        : `Story ${storyKey} of the task’s approved spec prefilled the assignment; edit it as needed.`
+      : 'The approved plan prefilled the assignment; edit it as needed.'} The task and project links are recorded with this run. The run reads and changes only the operator-enrolled repository you choose below; accepted changes are not written into this project.</p>
     <div className="flex flex-wrap gap-3">
       <Link to={taskPath(linked.taskId)} className="text-brand-300 underline-offset-2 hover:underline">Open task</Link>
       <button type="button" onClick={onManualRun} className="text-brand-300 underline-offset-2 hover:underline">Use a manual run instead</button>
@@ -79,31 +136,52 @@ interface IntakeFormProps {
   /** Busy/error/retry feedback for this form, rendered beside its submit button. */
   feedback?: ReactNode;
   onSubmit: (body: CodingAssignment) => void;
+  /** Records to start from, for rendering without a server (static tests); the form still loads in the browser. */
+  initial?: IntakeSeed;
+}
+
+/** A linked task, a story prefill and a chosen repository to render from (static tests). */
+export interface IntakeSeed {
+  linked?: Linked;
+  story?: StoryLoad;
+  repositoryId?: string;
 }
 
 /**
- * "New run" intake: a manual development assignment, or one prefilled from an approved task (/coding?task=<id>).
- * The form is remounted whenever the ?task value changes, so no reference or text from one task can
- * survive into a run for another task (or into a manual run).
+ * "New run" intake: a manual development assignment, or one prefilled from an approved task (/coding?task=<id>),
+ * or from one approved story of the task's spec (/coding?task=<id>&story=<key>, WS15 step A).
+ * The form is remounted whenever the ?task or ?story value changes, so no reference or text from one task
+ * or story can survive into a run for another (or into a manual run).
  */
 export function IntakeForm(props: IntakeFormProps) {
   const [params] = useSearchParams();
   const taskParam = params.get('task');
-  return <TaskIntakeForm key={taskParam ?? ''} taskParam={taskParam} {...props} />;
+  // A story run starts from its task: ?story= counts only with ?task=.
+  const storyParam = taskParam ? params.get('story') : null;
+  return <TaskIntakeForm key={`${taskParam ?? ''}|${storyParam ?? ''}`} taskParam={taskParam} storyParam={storyParam} {...props} />;
 }
 
-function TaskIntakeForm({ capabilities, userId, busy, feedback, onSubmit, taskParam }: IntakeFormProps & { taskParam: string | null }) {
+function TaskIntakeForm({ capabilities, userId, busy, feedback, onSubmit, taskParam, storyParam, initial }: IntakeFormProps & { taskParam: string | null; storyParam: string | null }) {
   const [, setParams] = useSearchParams();
-  const [prefill, setPrefill] = useState<Prefill>({ status: 'none' });
-  const [taskRef, setTaskRef] = useState('');
+  // Static tests start from seeded records; in the browser every field starts empty and loads.
+  const seedLinked = initial?.linked ?? null;
+  const seedStory: StoryLoad = initial?.story ?? { status: 'none' };
+  const seedFields = seedLinked && seedStory.status === 'ready' ? storyFields(seedStory.value, !seedLinked.taskTextWithheld) : null;
+  const seedRepository = initial?.repositoryId ? creatableRepositories(capabilities).find(item => item.id === initial.repositoryId) : undefined;
+  const [prefill, setPrefill] = useState<Prefill>(seedLinked ? { status: 'linked', value: seedLinked } : { status: 'none' });
+  const [story, setStory] = useState<StoryLoad>(seedStory);
+  const [taskRef, setTaskRef] = useState(seedLinked?.taskRef ?? '');
   const [agentVersionId, setAgentVersionId] = useState('');
-  const [repositoryId, setRepositoryId] = useState('');
+  const [repositoryId, setRepositoryId] = useState(seedRepository?.id ?? '');
   const [modelId, setModelId] = useState('');
   const [reviewerId, setReviewerId] = useState('');
-  const [scope, setScope] = useState<string[]>([]);
-  const [goal, setGoal] = useState('');
-  const [criteria, setCriteria] = useState('');
-  const [nonGoals, setNonGoals] = useState(DEFAULT_NON_GOALS);
+  const [scope, setScope] = useState<string[]>(() => {
+    const permitted = seedRepository?.write_paths ?? [];
+    return seedStory.status === 'ready' ? storyScope(seedStory.value.write_paths, permitted) : permitted;
+  });
+  const [goal, setGoal] = useState(seedFields?.goal ?? seedLinked?.goal ?? '');
+  const [criteria, setCriteria] = useState(seedFields?.criteria ?? seedLinked?.acceptanceCriteria ?? '');
+  const [nonGoals, setNonGoals] = useState(seedFields?.nonGoals ?? seedLinked?.nonGoals ?? DEFAULT_NON_GOALS);
   // "path, marker, reason" lines: placeholders a person allows (the honesty checks skip only those).
   const [placeholderText, setPlaceholderText] = useState('');
   const [deadline, setDeadline] = useState('');
@@ -149,6 +227,29 @@ function TaskIntakeForm({ capabilities, userId, busy, feedback, onSubmit, taskPa
     return () => { active = false; };
   }, [linkedProjectId]);
 
+  // A story run (?story=, WS15 step A): once the task is linked, the server's prefill of the story fills
+  // the assignment, criteria, non-goals and file scope (its text only when task text may be copied,
+  // decision 9a); its blockers keep Create disabled.
+  const linkedTaskId = linked?.taskId ?? null;
+  const withheld = linked?.taskTextWithheld ?? true;
+  useEffect(() => {
+    if (!storyParam || !linkedTaskId) return;
+    let active = true;
+    setStory({ status: 'loading', key: storyParam });
+    loadStoryPrefill(linkedTaskId, storyParam).then(value => {
+      if (!active) return;
+      setStory({ status: 'ready', value });
+      const fields = storyFields(value, !withheld);
+      if (fields) { setGoal(fields.goal); setCriteria(fields.criteria); if (fields.nonGoals) setNonGoals(fields.nonGoals); }
+      // A repository chosen before the story loaded keeps only the files the story plans.
+      setScope(current => current.filter(path => value.write_paths.includes(path)));
+    }).catch(failure => { if (active) setStory({ status: 'error', key: storyParam, message: errorText(failure) }); });
+    return () => { active = false; };
+  }, [linkedTaskId, storyParam, withheld]);
+  // Until its read starts, a requested story counts as loading, so Create cannot send a run without it.
+  const storyState: StoryLoad = storyParam && linked && story.status === 'none' ? { status: 'loading', key: storyParam } : story;
+  const storyReady = storyState.status === 'ready' ? storyState.value : null;
+
   // A version that is no longer active falls back to the built-in agent.
   useEffect(() => {
     if (agentVersionId && !agent) setAgentVersionId('');
@@ -163,7 +264,9 @@ function TaskIntakeForm({ capabilities, userId, busy, feedback, onSubmit, taskPa
   function chooseRepository(id: string) {
     const next = repositories.find(item => item.id === id);
     reviewerChosen.current = false;
-    setRepositoryId(id); setScope(next?.write_paths || []); setReviewerId(defaultReviewer(next, mentorId, userId));
+    // A story run's scope: the story's planned files that this repository permits.
+    const permitted = next?.write_paths || [];
+    setRepositoryId(id); setScope(storyReady ? storyScope(storyReady.write_paths, permitted) : permitted); setReviewerId(defaultReviewer(next, mentorId, userId));
   }
 
   function chooseAgent(id: string) {
@@ -174,34 +277,41 @@ function TaskIntakeForm({ capabilities, userId, busy, feedback, onSubmit, taskPa
     if (modelId && !selectableModels(capabilities, next).some(item => item.id === modelId)) setModelId('');
   }
 
-  // Removing ?task remounts the form (see IntakeForm), so the manual form starts blank.
+  // Removing ?task (and ?story) remounts the form (see IntakeForm), so the manual form starts blank.
   function switchToManualRun() {
-    setParams(previous => { const next = new URLSearchParams(previous); next.delete('task'); return next; }, { replace: true });
+    setParams(previous => { const next = new URLSearchParams(previous); next.delete('task'); next.delete('story'); return next; }, { replace: true });
   }
 
   const placeholders = parseAllowedPlaceholders(placeholderText);
   // An allowance only applies to a file the run may change: a note, not a refusal (the server decides).
   const outsideScope = repository ? placeholders.items.filter(item => !scope.includes(item.path)).map(item => item.path) : [];
+  // A story run needs its task: without the link, the form is a manual run and sends no story.
+  const storyReason = linked ? storyBlockedReason(storyState, scope) : null;
+  const unpermitted = storyReady && repository ? storyOutsideRepository(storyReady.write_paths, repository.write_paths) : [];
   const blockedReason = !capabilities.enabled ? 'The operator has not enabled the coding runtime.'
     : capabilities.blockers.length ? 'Resolve the runtime blockers listed above first (operator action).'
     : !repositories.length ? (agent ? 'The chosen agent version has no repository you can start runs in.' : 'Your account does not own an approved repository.')
     : prefill.status === 'loading' ? 'Loading the linked task…'
+    : storyReason ? storyReason
     : repository && !scope.length ? 'Select at least one permitted file.'
     : placeholders.problems.length ? 'Correct the placeholders you allow (see the problems listed under that field).'
     : '';
+  const blockedBy = blockedReason ? `coding-intake-blocked${storyReady?.blockers.length ? ` ${STORY_BLOCKERS_ID}` : ''}` : undefined;
 
   return <form className="space-y-4 p-4" onSubmit={event => {
     event.preventDefault();
-    if (!repository || !deadline || prefill.status === 'loading' || placeholders.problems.length) return;
+    if (!repository || !deadline || prefill.status === 'loading' || storyReason || placeholders.problems.length) return;
     onSubmit(buildAssignment(
       { taskRef, repositoryId, modelId, reviewerId, goal, criteria, nonGoals, scope, deadline, placeholders: placeholders.items },
       linked ? { taskId: linked.taskId, projectId: linked.projectId } : null,
       agent?.version_id,
+      linked ? storyReady?.story_key : null,
     ));
   }}>
     {prefill.status === 'loading' && <p role="status" className={hintClass}>Loading task {prefill.taskId}…</p>}
-    {linked && <LinkedTaskNotice linked={linked} projectName={projectName} onManualRun={switchToManualRun} />}
+    {linked && <LinkedTaskNotice linked={linked} projectName={projectName} onManualRun={switchToManualRun} storyKey={storyReady?.story_key} />}
     {linked?.taskTextWithheld && <p role="note" className={hintClass}>{TASK_TEXT_WITHHELD_NOTE}</p>}
+    {linked && <StoryRunNotice story={storyState} taskId={linked.taskId} withheld={linked.taskTextWithheld} />}
     {prefill.status === 'blocked' && <div role="alert" className="space-y-2 rounded-lg border border-amber-700 bg-amber-950/30 p-3 text-sm text-amber-200">
       <p className="font-medium">Task “{prefill.value.title}” cannot start a coding run yet.</p>
       <p>{prefill.value.reason}</p>
@@ -262,6 +372,7 @@ function TaskIntakeForm({ capabilities, userId, busy, feedback, onSubmit, taskPa
         <span className="min-w-0 break-all font-mono text-[13px]">{name}</span>
       </label>)}
     </fieldset>}
+    {storyReady && unpermitted.length > 0 && <p className={`text-sm ${toneText.warning}`}>{`Story ${storyReady.story_key} also plans files this repository does not permit, so this run cannot change them: ${unpermitted.join(', ')}.`}</p>}
     <label className={labelClass}>Assignment
       <textarea required minLength={10} maxLength={LIMITS.goal} rows={4} className={fieldClass} value={goal} onChange={event => setGoal(event.target.value)} />
     </label>
@@ -286,7 +397,7 @@ function TaskIntakeForm({ capabilities, userId, busy, feedback, onSubmit, taskPa
     </label>
     <p className={hintClass}>Budget: at most two model calls and 90 seconds of execution, subject to operator caps.</p>
     <div className="space-y-2">
-      <Button type="submit" className="w-full" disabled={busy || !!blockedReason} aria-describedby={blockedReason ? 'coding-intake-blocked' : undefined}>Inspect approved repository</Button>
+      <Button type="submit" className="w-full" disabled={busy || !!blockedReason} aria-describedby={blockedBy}>Inspect approved repository</Button>
       {blockedReason && <p id="coding-intake-blocked" className={hintClass}>{blockedReason}</p>}
       {feedback}
     </div>

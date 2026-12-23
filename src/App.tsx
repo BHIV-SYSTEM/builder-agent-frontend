@@ -40,6 +40,9 @@ const CodingPage = lazy(() => import('./pages/CodingPage').then((m) => ({ defaul
 const BuilderStudioPage = lazy(() =>
   import('./pages/BuilderStudioPage').then((m) => ({ default: m.BuilderStudioPage })),
 );
+const DecisionValidatorPage = lazy(() =>
+  import('./pages/DecisionValidatorPage').then((m) => ({ default: m.DecisionValidatorPage })),
+);
 const TasksPage = lazy(() => import('./pages/TasksPage').then((m) => ({ default: m.TasksPage })));
 const NewTaskPage = lazy(() =>
   import('./pages/TasksPage').then((m) => ({ default: m.NewTaskPage })),
@@ -91,6 +94,7 @@ export default function App() {
                 <Route path="/history" element={<HistoryPage />} />
                 <Route path="/coding" element={<CodingPage />} />
                 <Route path="/studio" element={<BuilderStudioPage />} />
+                <Route path="/developer-tools/decision-validator" element={<DecisionValidatorPage />} />
               </Route>
               <Route path="/settings" element={<SettingsPage />} />
               <Route path="*" element={<Navigate to="/" replace />} />

@@ -158,6 +158,63 @@ export interface CodingCapabilities {
   blockers: { code: string; message: string }[];
   real_world_execution: false;
   policy_sha256?: string;
+  /** The local SUM-SCRIPT decision validator (Developer Tools); absent on older servers. */
+  sumscript_validator?: SumScriptValidatorStatus;
+}
+
+/**
+ * The decision validator's status in GET /coding/capabilities (backend app/api/routes/coding.py):
+ * a loopback-only adapter, separate from coding runs, that compiles one TransferFunds decision and
+ * runs the validator's forward, enforce and validate stages. It never calls the validator's
+ * execute route. Each field may be missing (an older or newer server): shown as not reported.
+ */
+export interface SumScriptValidatorStatus {
+  status?: string;
+  workflow?: string;
+  execute_route_called?: boolean;
+  live_verified?: boolean;
+}
+
+/** One constraint of a decision (backend app/coding/sumscript.py DecisionConstraint, strict). */
+export interface SumScriptConstraint {
+  left: string;
+  operator: '==' | '!=' | '>' | '<' | '>=' | '<=';
+  right: unknown;
+}
+
+/**
+ * POST /coding/sumscript/compile-validate (backend DecisionInput: strict, no other keys; the
+ * validator supports the TransferFunds intent only).
+ */
+export interface SumScriptDecision {
+  decision_id: string;
+  trace_id: string;
+  intent: 'TransferFunds';
+  actors: Record<string, unknown>;
+  constraints: SumScriptConstraint[];
+  context: Record<string, unknown>;
+  timestamp: string;
+}
+
+/**
+ * The answer of POST /coding/sumscript/compile-validate (backend `compile_and_validate`).
+ * `status: "validated"` means the local validator's stages confirmed the compiled script: it is not
+ * a SUM-SCRIPT execution (`execution_invoked` is false) and not canonical evidence. The stage
+ * answers are the validator's own data. Every field is optional here: one the server leaves out is
+ * shown as not reported.
+ */
+export interface SumScriptValidationResult {
+  status?: string;
+  execution_id?: string;
+  trace_id?: string;
+  steps?: unknown[];
+  constraints?: unknown[];
+  cet_hash?: string;
+  forwarding?: Record<string, unknown>;
+  enforcement?: Record<string, unknown>;
+  validation?: Record<string, unknown>;
+  execution_invoked?: boolean;
+  canonical_evidence?: boolean;
 }
 export interface CodingAssignment {
   mode: 'manual_test';
@@ -180,6 +237,11 @@ export interface CodingAssignment {
   agent_version_id?: string;
   /** Placeholders a person allows; the key is omitted when there are none (earlier request digests stay the same). */
   allowed_placeholders?: AllowedPlaceholder[];
+  /**
+   * WS15 step A: the approved story of the linked task's spec this run implements ("S-1.2"). Sent
+   * only for a story run, which needs task_id; omitted otherwise, so other runs' bodies are unchanged.
+   */
+  story_key?: string;
 }
 export interface CodingResult {
   id: string;
@@ -282,6 +344,28 @@ export interface CodingRunSummary {
   project_id?: string | null;
   /** For task-linked runs: the task revision whose approved plan the run implements. */
   task_revision?: number | null;
+  /**
+   * Story runs only (WS15 step A): the story the run implements. Absent for other runs and on older
+   * servers. Sent in run lists; a run's details carry it as details.assignment.story_key.
+   */
+  story_key?: string | null;
+}
+/**
+ * What a story run pinned at creation (backend app/coding/story_context.py): the story, its
+ * approved stories version and the digest of the packet sent to the model. The packet body stays on
+ * the server. Absent for other runs and on older servers.
+ */
+export interface CodingStoryContext {
+  spec_id: string;
+  story_key: string;
+  epic_key?: string;
+  stories_artifact_id?: string;
+  stories_version?: number;
+  stories_sha256?: string;
+  story_sha256?: string;
+  packet_sha256?: string;
+  planned_files?: { path: string; change?: string; why?: string }[];
+  track?: string;
 }
 export interface CodingRun extends Omit<CodingRunSummary, 'task_ref' | 'repository_id' | 'goal' | 'failure' | 'task_id' | 'project_id' | 'task_revision'> {
   details: {
@@ -306,6 +390,8 @@ export interface CodingRun extends Omit<CodingRunSummary, 'task_ref' | 'reposito
       composed_system_sha256?: string;
       /** Task-linked runs: the approved task plan and the task block actually sent to the model. */
       task_plan_sha256?: string; task_block_sha256?: string;
+      /** Story runs: the digest of the story packet sent to the model in place of the task block (REQ-20). */
+      story_packet_sha256?: string;
       data_use?: ModelDataUse;
     };
     plan_sha256?: string;
@@ -321,6 +407,13 @@ export interface CodingRun extends Omit<CodingRunSummary, 'task_ref' | 'reposito
     honesty?: CodingHonesty | null;
     /** Completion from runner evidence (stored at execution finish, else computed on read); absent on older servers. */
     completion?: CodingCompletion | null;
+    /** Story runs only (WS15 step A): the story and packet digest the run pinned at creation. */
+    story_context?: CodingStoryContext | null;
+    /**
+     * Story runs only: the story's acceptance criteria the plan cites and those it does not.
+     * Advisory: never a honesty flag and in no digest.
+     */
+    story_checks?: { cited?: string[]; uncited?: string[] } | null;
     events: CodingRunEvent[];
     independent_validation: { authority: string; status: string };
     canonical_evidence: { authority: string; status: string };

@@ -1,12 +1,14 @@
 import { UNKNOWN_COMMAND_TEXT } from '../../services/commands';
 import { documentCommandRefusal, isDocumentCommand, type DocumentCommand } from '../docs/documentCommands';
+import { handleSpecInput, isSpecCommand, type SpecCommand } from '../specs/specCommands';
 import type { CommandContextRef, CommandInfo, ParsedInput } from '../../types/commands';
 
 /**
- * Commands the browser handles itself, also before the registry has loaded: /help, and from Stage 2
- * part 1b the document commands /docx, /pdf, /ocr and /html (deviation D1: no agent runtime yet).
+ * Commands the browser handles itself, also before the registry has loaded: /help, from Stage 2
+ * part 1b the document commands /docx, /pdf, /ocr and /html (deviation D1: no agent runtime yet),
+ * and from WS15 step A the spec commands /triage, /spec and /stories (they open a task's Spec tab).
  */
-const BROWSER_COMMANDS: ReadonlySet<string> = new Set(['help', 'docx', 'pdf', 'ocr', 'html']);
+const BROWSER_COMMANDS: ReadonlySet<string> = new Set(['help', 'docx', 'pdf', 'ocr', 'html', 'triage', 'spec', 'stories']);
 
 /*
  * The command grammar (Stage 1 contract 2.16.4), mirrored from the server's `parse.py`, whose answer
@@ -80,7 +82,7 @@ export const reasonsText = (command: Pick<CommandInfo, 'unavailable_reasons'>) =
 export type InputPlan =
   | { kind: 'empty' }
   | { kind: 'text'; text: string }
-  /** A `ui` command the browser handles itself: /help, and the document commands (Stage 2 part 1b). */
+  /** A `ui` command the browser handles itself: /help, the document commands (Stage 2 part 1b) and the spec commands (WS15). */
   | { kind: 'ui'; name: string; prompt: string }
   | { kind: 'invoke'; name: string; prompt: string }
   /** Refused here, never sent anywhere. */
@@ -104,9 +106,9 @@ export function uiCommandRefusal(command: PlannedCommand): string {
 /**
  * Decides what a raw message does. Unknown commands are refused locally and never sent (not to the
  * model, not to the command API). Known commands are sent to the command API, whose answer decides.
- * /help and the available document commands (/docx, /pdf, /ocr, /html) are handled in the browser;
- * any other `ui` command (/skills, /mcp, /context), or a document command the server lists as
- * unavailable, is refused here with its own reason. `commands` is the registry as listed (null when
+ * /help and the available document commands (/docx, /pdf, /ocr, /html) and spec commands (/triage,
+ * /spec, /stories) are handled in the browser; any other `ui` command (/skills, /mcp, /context), or
+ * a document or spec command the server lists as unavailable, is refused here with its own reason. `commands` is the registry as listed (null when
  * it has not loaded: then the grammar alone decides and the server refuses unknown names).
  */
 export function planInput(raw: string, commands: PlannedCommand[] | null): InputPlan {
@@ -119,6 +121,7 @@ export function planInput(raw: string, commands: PlannedCommand[] | null): Input
   if (handler !== 'ui') return { kind: 'invoke', name: parsed.name, prompt: parsed.prompt };
   if (parsed.name === 'help') return { kind: 'ui', name: parsed.name, prompt: parsed.prompt };
   if (isDocumentCommand(parsed.name) && listed?.available !== false) return { kind: 'ui', name: parsed.name, prompt: parsed.prompt };
+  if (isSpecCommand(parsed.name) && listed?.available !== false) return { kind: 'ui', name: parsed.name, prompt: parsed.prompt };
   return { kind: 'refuse', text: uiCommandRefusal(listed ?? { name: parsed.name, handler }) };
 }
 
@@ -135,6 +138,12 @@ export interface InputHandlers {
    * plain reason, and nothing is sent anywhere.
    */
   document?: (name: DocumentCommand, prompt: string) => boolean | Promise<boolean>;
+  /**
+   * A spec command (/triage, /spec, /stories): resolves whether the input may be cleared. Without it
+   * the open task page shows its Spec tab (a prompt note or "Open a task first." goes to `refuse`).
+   * Nothing is sent anywhere either way.
+   */
+  spec?: (name: SpecCommand, prompt: string) => boolean | Promise<boolean>;
   /** Plain text; without it plain text is refused with `textRefusal`. */
   text?: (text: string) => void | Promise<void>;
   textRefusal?: string;
@@ -164,6 +173,12 @@ export async function submitInput(
         return true;
       }
       if (isDocumentCommand(plan.name) && handlers.document) return handlers.document(plan.name, plan.prompt);
+      if (isSpecCommand(plan.name)) {
+        if (handlers.spec) return handlers.spec(plan.name, plan.prompt);
+        return handleSpecInput(plan.name, plan.prompt, (message) => {
+          if (message) handlers.refuse(message.text);
+        });
+      }
       handlers.refuse(documentCommandRefusal(plan.name, plan.prompt));
       return false;
     case 'invoke':

@@ -1,5 +1,6 @@
 import type { BuilderTask } from '../../types/tasks';
 import type { AllowedPlaceholder, CodingAgentVersion, CodingAssignment, CodingCapabilities, CodingRepository } from '../../types/coding';
+import type { StoryPrefill } from '../../types/specs';
 import { personLabel } from '../../services/users';
 
 /** Backend Assignment limits (app/coding/contracts.py). */
@@ -168,11 +169,16 @@ export interface IntakeDraft {
   placeholders?: AllowedPlaceholder[];
 }
 
-/** Request body for POST /coding/runs; optional links and allowances are omitted unless chosen. */
+/**
+ * Request body for POST /coding/runs; optional links and allowances are omitted unless chosen. A
+ * story key is sent only with the task link (a story run needs task_id), so every other run's body
+ * stays exactly as before story runs.
+ */
 export function buildAssignment(
   draft: IntakeDraft,
   link?: { taskId: string; projectId: string } | null,
   agentVersionId?: string | null,
+  storyKey?: string | null,
 ): CodingAssignment {
   return {
     mode: 'manual_test',
@@ -190,7 +196,72 @@ export function buildAssignment(
     ...(link ? { task_id: link.taskId, project_id: link.projectId } : {}),
     ...(agentVersionId ? { agent_version_id: agentVersionId } : {}),
     ...(draft.placeholders?.length ? { allowed_placeholders: draft.placeholders } : {}),
+    ...(link && storyKey ? { story_key: storyKey } : {}),
   };
+}
+
+// ------------------------------------------------------------------ story runs (WS15 step A)
+
+/**
+ * A story run's prefill as the intake form holds it (/coding?task=<id>&story=<key>): the server's
+ * GET /specs/{id}/stories/{key}/prefill, read once the task is linked.
+ */
+export type StoryLoad =
+  | { status: 'none' }
+  | { status: 'loading'; key: string }
+  | { status: 'ready'; value: StoryPrefill }
+  | { status: 'error'; key: string; message: string };
+
+/** The server's words for write paths outside the story (app/coding/story_context.py, 422 story_scope). */
+export const STORY_SCOPE_TEXT = 'Write paths must be files the story plans to change.';
+export const STORY_LOADING_REASON = 'Loading the story…';
+export const STORY_FAILED_REASON = 'The story could not load, so a story run cannot start yet.';
+export const STORY_BLOCKED_REASON = 'This story cannot start a run yet: resolve the reasons listed above first.';
+
+/** "Story S-1.2 · packet 0123456789ab · about 840 tokens": the story and packet a run will pin (A-16). */
+export function storyNote(story: Pick<StoryPrefill, 'story_key' | 'packet_sha256' | 'tokens'>): string {
+  const packet = story.packet_sha256 ? story.packet_sha256.slice(0, 12) : 'not reported';
+  const tokens = story.tokens === null ? 'an unreported number of' : String(story.tokens);
+  return `Story ${story.story_key} · packet ${packet} · about ${tokens} tokens`;
+}
+
+/**
+ * The fields a story run starts with: the server's prefill of the assignment, the acceptance
+ * criteria and what is out of scope, clipped to the assignment limits. Null while task text is
+ * withheld (decision 9a): the story is task text, so the form keeps the task title alone.
+ */
+export function storyFields(
+  story: Pick<StoryPrefill, 'goal' | 'acceptance_criteria' | 'non_goals'>,
+  includeTaskText: boolean,
+): { goal: string; criteria: string; nonGoals: string | null } | null {
+  if (!includeTaskText) return null;
+  return {
+    goal: clip(story.goal, LIMITS.goal),
+    criteria: clip(story.acceptance_criteria, LIMITS.criteria),
+    nonGoals: story.non_goals.trim() ? clip(story.non_goals, LIMITS.nonGoals) : null,
+  };
+}
+
+/** The story's planned files that the chosen repository permits, in the story's order: the run's scope. */
+export const storyScope = (planned: readonly string[], permitted: readonly string[]): string[] =>
+  planned.filter((path, index) => permitted.includes(path) && planned.indexOf(path) === index);
+
+/** The story's planned files that the chosen repository does not permit (the run cannot change them). */
+export const storyOutsideRepository = (planned: readonly string[], permitted: readonly string[]): string[] =>
+  planned.filter((path) => !permitted.includes(path));
+
+/**
+ * Why Create is disabled for a story run, or null: the story is loading or could not load, the
+ * server's prefill lists blockers, or a chosen file is not one the story plans. The server checks
+ * every rule again when the run is created.
+ */
+export function storyBlockedReason(story: StoryLoad, scope: readonly string[]): string | null {
+  if (story.status === 'none') return null;
+  if (story.status === 'loading') return STORY_LOADING_REASON;
+  if (story.status === 'error') return STORY_FAILED_REASON;
+  if (story.value.blockers.length) return STORY_BLOCKED_REASON;
+  if (scope.some((path) => !story.value.write_paths.includes(path))) return STORY_SCOPE_TEXT;
+  return null;
 }
 
 /** Backend AllowedPlaceholder limits (app/coding/contracts.py). */

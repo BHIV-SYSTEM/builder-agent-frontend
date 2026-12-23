@@ -47,6 +47,10 @@ function ExitBadge({ result }: { result: CodingResult }) {
   return <span className={`shrink-0 rounded px-1.5 py-0.5 font-semibold ${ok ? 'bg-[#14532d] text-[#bbf7d0]' : 'bg-[#7f1d1d] text-[#fecaca]'}`}>exit {exit}</span>;
 }
 
+/** A story run's advisory note (WS15 step A): "The plan does not cite AC-2, AC-3.", or null. */
+export const uncitedCriteriaText = (checks?: CodingRun['details']['story_checks']) =>
+  checks?.uncited?.length ? `The plan does not cite ${checks.uncited.join(', ')}.` : null;
+
 function PlanEmptyState({ status }: { status: string }) {
   const text: Record<string, string> = {
     inspected: 'No plan yet. Generate an implementation plan to request a structured proposal from the pinned files.',
@@ -108,8 +112,10 @@ export function CodingPlanPanel({ run, honesty, ticked, onTick, canAcknowledge =
         </Fact>}
         {data.plan.composed_system_sha256 && <Fact label="Composed system text digest"><Digest value={data.plan.composed_system_sha256} label="composed system text digest" /></Fact>}
         {data.plan.task_plan_sha256 && <Fact label="Approved task plan digest (server copy sent to the model)"><Digest value={data.plan.task_plan_sha256} label="approved task plan digest" /></Fact>}
+        {data.plan.story_packet_sha256 && <Fact label="Story context packet digest (server copy sent to the model)"><Digest value={data.plan.story_packet_sha256} label="story context packet digest" /></Fact>}
         {dataUse && <Fact label="Model data use" wide>{dataUse}</Fact>}
       </dl>
+      {uncitedCriteriaText(data.story_checks) && <p role="note" className={`max-w-prose ${toneText.warning}`}>{uncitedCriteriaText(data.story_checks)}</p>}
       {data.plan_approval && <p className="break-words">
         Plan approved by account <span className="break-all">{data.plan_approval.actor_id}</span> at <time dateTime={data.plan_approval.at}>{formatWhen(data.plan_approval.at)}</time> (authenticated owner action, not independent review).
         {!!data.plan_approval.acknowledged_flags?.length && <> Flags acknowledged at approval: <span className={codeClass}>{data.plan_approval.acknowledged_flags.join(', ')}</span>.</>}

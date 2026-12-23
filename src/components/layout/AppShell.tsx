@@ -37,6 +37,8 @@ export function pageTitleFor(pathname: string): string {
       return 'Coding Runtime';
     case '/studio':
       return 'Builder Studio';
+    case '/developer-tools/decision-validator':
+      return 'Decision Validator';
     case '/settings':
       return 'Settings';
     default:

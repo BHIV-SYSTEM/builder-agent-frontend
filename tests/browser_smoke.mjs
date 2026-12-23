@@ -16,6 +16,7 @@ import { runPlatformWorkflow } from './platform_workflow.mjs';
 import { runCommandsWorkflow } from './commands_workflow.mjs';
 import { runDailyWorkflow } from './daily_workflow.mjs';
 import { runDocumentsWorkflow } from './documents_workflow.mjs';
+import { runSpecWorkflow, SPEC_DOUBLES } from './spec_workflow.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 // Prefer ../upstream-backend when it exists: a workspace can also hold an older sibling checkout
@@ -42,9 +43,14 @@ const schemaRecovery = process.argv.includes('--schema-recovery');
 const daily = process.argv.includes('--daily');
 if (daily && schemaRecovery) throw new Error('Run --daily and --schema-recovery separately.');
 // --documents runs only registration and the document tools workflow (tests/documents_workflow.mjs),
-// for a shorter run on a machine with little free memory; the full suite still runs it last.
+// for a shorter run on a machine with little free memory; the full suite still runs it, before the spec workflow.
 const documentsOnly = process.argv.includes('--documents');
 if (documentsOnly && (daily || schemaRecovery)) throw new Error('Run --documents on its own.');
+// --specs runs only registration and the spec workflow (tests/spec_workflow.mjs, WS15 step A): Direct by
+// default, a track override, template drafts, approvals, readiness and a story run planned by the
+// labelled coding model double; the full suite runs it last.
+const specsOnly = process.argv.includes('--specs');
+if (specsOnly && (daily || schemaRecovery || documentsOnly)) throw new Error('Run --specs on its own.');
 const evidenceDir = process.env.BHIV_EVIDENCE_DIR
   ? path.resolve(process.env.BHIV_EVIDENCE_DIR)
   : path.join(root, 'review_packets/evidence');
@@ -290,6 +296,8 @@ try {
     await runDailyWorkflow({ page, api, click, waitText, textVisible, until, uiBase, token, evidenceDir, results });
   } else if (documentsOnly) {
     await runDocumentsWorkflow({ page, api, until, uiBase, token, temporary, evidenceDir, results, restartApi });
+  } else if (specsOnly) {
+    await runSpecWorkflow({ page, click, waitText, textVisible, until, uiBase, apiBase, evidenceDir, results });
   } else {
     await page.goto(uiBase + '/#/settings');
     await waitText('Database ready');
@@ -573,24 +581,44 @@ try {
     // WS7 (AT-WS7-10, AT-WS7-17, D1): host-side exports and uploads, then document jobs in the
     // labelled offline test double; it restarts the API in the unavailable mode last. No container, no model.
     await runDocumentsWorkflow({ page, api, until, uiBase, token, temporary, evidenceDir, results, restartApi });
+    // WS15 step A: its own synthetic task and story run as the coding fixture owner. Template drafts and
+    // the labelled coding model double only; the documents mode the API was left in is not used.
+    await runSpecWorkflow({ page, click, waitText, textVisible, until, uiBase, apiBase, evidenceDir, results });
   }
   assert.deepEqual(errors, []);
   results.push('no browser page errors');
   await fs.writeFile(
     path.join(
       evidenceDir,
-      daily ? 'browser-results-daily.json' : documentsOnly ? 'browser-results-documents.json' : 'browser-results.json',
+      daily
+        ? 'browser-results-daily.json'
+        : documentsOnly
+          ? 'browser-results-documents.json'
+          : specsOnly
+            ? 'browser-results-specs.json'
+            : 'browser-results.json',
     ),
     JSON.stringify(
       {
         run_at: new Date().toISOString(),
         result: 'passed',
-        scope: daily ? 'daily workflow only' : documentsOnly ? 'registration and the documents workflow only (--documents)' : 'full suite',
+        scope: daily
+          ? 'daily workflow only'
+          : documentsOnly
+            ? 'registration and the documents workflow only (--documents)'
+            : specsOnly
+              ? 'registration and the spec workflow only (--specs)'
+              : 'full suite',
         checks: results,
         provider: 'deterministic offline test double',
         niyantran: daily ? 'in-process FakeNiyantran test double (synthetic accounts and tasks, no network)' : 'off',
-        coding_runner: documentsOnly ? 'not exercised' : 'explicit offline test double; no real container execution',
-        document_tools: daily
+        coding_runner: documentsOnly
+          ? 'not exercised'
+          : specsOnly
+            ? 'not exercised: the story run is planned by the labelled coding model double (offline-browser-model-double) and never approved or executed'
+            : 'explicit offline test double; no real container execution',
+        spec_tools: daily || documentsOnly ? 'not exercised' : SPEC_DOUBLES,
+        document_tools: daily || specsOnly
           ? 'not exercised'
           : 'WS7 steps 1a and 1b: Brief as DOCX and Packet as HTML built by the API process; uploads to a disposable blob store; document jobs by the backend\'s labelled offline test double (BHIV_BROWSER_DOCUMENTS=double), then the API restarted with BHIV_BROWSER_DOCUMENTS=double_slow (the same double, each job waiting about 4 s, for Cancel and typing during an import), then with BHIV_BROWSER_DOCUMENTS=unavailable (a runner whose docker executable does not exist); no document container ran',
         transport: 'real HTTP',

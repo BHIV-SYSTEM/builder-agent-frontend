@@ -41,6 +41,7 @@ const KIND_LABELS: Record<string, string> = {
   coding_reviewed: 'Coding run reviewed',
   studio_supervisor_named: 'Agent supervisor named',
   studio_approval_needed: 'Agent approval needed',
+  spec_review_requested: 'Spec review requested',
 };
 
 /** A short readable name for a notification kind (unknown kinds are shown humanised). */

@@ -102,6 +102,12 @@ const CANNOT_TEXT: Record<string, string> = {
 export const cannotMarkDoneText = (reason: string) =>
   CANNOT_TEXT[reason] ?? (/^[a-z0-9_]+$/.test(reason) ? `Not allowed now: ${reason.replace(/_/g, ' ')}.` : reason);
 
+/** D-A15: "The task's spec: N of M stories accepted." from the verified-run ground, when the server sent it. */
+export function storiesText(options: Pick<DoneOptions, 'grounds'>): string | null {
+  const stories = options.grounds.find((item) => item.ground === 'verified_run')?.stories;
+  return stories && typeof stories.text === 'string' && stories.text ? `The task's spec: ${stories.text}.` : null;
+}
+
 /** What the accepted verified run behind "Done (verified run)" is. */
 export function verifiedRunText(run: DoneOptions['accepted_verified_run']): string | null {
   if (!run) return null;
