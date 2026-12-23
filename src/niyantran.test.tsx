@@ -30,6 +30,7 @@ import {
   normalizeTaskStatus,
   pollRetryable,
   progressGate,
+  READINESS_TEXT,
   progressProblems,
   progressRequest,
   reviewFinished,
@@ -528,6 +529,27 @@ describe('Panel gates', () => {
     expect(submitGate({ ...input({ status: readyToResubmit }), runs: { status: 'loading' } })).toEqual({ action: 'resubmission', enabled: true, reasons: [] });
     const unknown = normalizeTaskStatus(statusView(observation(), { submission_ready: { next_action: 'submission', can_submit: false, blockers: ['brand_new_rule'] } }));
     expect(submitGate({ ...input({ status: unknown }), runs: accepted }).reasons).toEqual(['Not ready: brand new rule.']);
+  });
+
+  it("names the spec's unaccepted stories with the server's count (D-A15, IR-7)", () => {
+    const stories = { accepted: 1, total: 2, text: '1 of 2 stories accepted' };
+    const gated = normalizeTaskStatus(
+      statusView(observation(), {
+        submission_ready: { accepted_coding_run_id: null, next_action: 'submission', can_submit: false, can_resubmit: false, blockers: ['spec_stories_not_accepted'], stories },
+      }),
+    );
+    expect(gated.readiness?.stories).toEqual(stories);
+    expect(submitGate({ ...input({ status: gated }), runs: accepted }).reasons).toEqual([
+      `1 of 2 stories accepted. ${READINESS_TEXT.spec_stories_not_accepted}`,
+    ]);
+    // Without the count (or with a malformed one) the fixed text stands alone.
+    const bare = normalizeTaskStatus(
+      statusView(observation(), {
+        submission_ready: { next_action: 'submission', can_submit: false, blockers: ['spec_stories_not_accepted'], stories: { accepted: '1', total: 2, text: 'x' } },
+      }),
+    );
+    expect(bare.readiness?.stories).toBeUndefined();
+    expect(submitGate({ ...input({ status: bare }), runs: accepted }).reasons).toEqual([READINESS_TEXT.spec_stories_not_accepted]);
   });
 });
 

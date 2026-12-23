@@ -312,10 +312,12 @@ export async function runDocumentsWorkflow({ page, api, until, uiBase, token, te
   results.push(`documents: Brief as PDF (offline test double) shows "${DONE_DOUBLE}" with the double's label and downloads bytes starting with %PDF-; no task scope`);
 
   // ------------------------------------------------------------------ Documents panel, keyboard only (1a)
-  // From the selected records tab, End chooses the last tab (Documents); Tab reaches Upload document;
-  // Enter opens the file chooser.
+  // From the selected records tab, ArrowRight moves along the tabs: History & provenance, then
+  // Documents. (End now chooses the Spec tab of WS15, the last tab, and would mount its panel.) Tab
+  // reaches Upload document; Enter opens the file chooser.
   await page.focus('#tab-records');
-  await page.keyboard.press('End');
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('ArrowRight');
   await until(
     () =>
       page.evaluate(

@@ -210,6 +210,16 @@ While a saved request is replayed, the action shows *Retrying the previous reque
 
 For a local demonstration, run the backend's guided launcher (`upstream-backend/scripts/start_coding_demo.ps1`) from a normal PowerShell terminal. If this Vite server is already on port 5173 it is kept running. Then open http://127.0.0.1:5173/#/coding.
 
+## Decision Validator (Developer Tools, 23 Dec 2026)
+
+**Decision Validator** in the sidebar (*Tools and records*, builder accounts only) opens `/developer-tools/decision-validator`, a lazy route. It was rebuilt on the current design from the unmergeable branch `origin/fix/sumscript-validator-ui` (`5064047`). That branch's `/coding` → `/coding/workspace` redirect (it dropped `?task=` and `?story=`), its Coding page restructure, sidebar redesign and `CodingEvidence` rewrite were **not** taken; `/coding` is unchanged.
+
+- **What it is:** the backend's loopback-only client for the local SUM-SCRIPT decision validator (`POST /coding/sumscript/compile-validate`, `app/coding/sumscript.py`). Builder compiles one `TransferFunds` decision and runs the validator's forward, enforce and validate stages. The backend never calls the validator's execute route, and nothing is executed. It is separate from coding runs and from the SUM-SCRIPT language runtime.
+- **Server status** (from `GET /coding/capabilities`): the Coding Runtime gate (the route answers 503 `runtime_disabled` while it is off), the validator status in words (*Loopback only not live verified*), *Live verified: no* and *Validator execute route called: no*, each said plainly. A field the server leaves out is *not reported*, never *yes*. Coding Runtime blockers are listed in the server's words.
+- **The form:** labelled *Decision ID*, *Trace ID*, *Actors (JSON object)*, *Constraints (JSON array)* and *Context (JSON object)*, plus a confirmation that the data is synthetic (the stages may write records to the validator's local store). The client checks mirror the strict backend schema: exactly `left`, `operator` and `right` per constraint, 1 to 100 constraints, and the six operators. They also enforce the 48,000-byte `/coding` request limit. Problems name fields and items, never their values. The server decides; no Idempotency-Key is sent (the route reads none), and the deadline is 160 s (five sequential loopback stages).
+- **Honesty:** the answer is shown as *Validated by the local validator (this is not SumScript execution)* in a neutral chip, **never green**. It also shows the execution and trace ids, the `cet_hash` digest, *SUM-SCRIPT execution invoked: no*, *Canonical evidence: no* and *Live verified*. The validator's stage answers are inert JSON text in a `<pre>`. A failure is shown in the server's words. When the stages may have run (a lost answer, or a 5xx without the gate's code), it adds that local stage records may already exist and should be checked before submitting again.
+- **Code:** `src/pages/DecisionValidatorPage.tsx`, `src/components/editor/SumScriptValidator.tsx`, the pure rules `src/components/editor/sumscript.ts`, `codingApi.compileValidateSumScript` and the optional `sumscript_validator` capability type. Tests: `src/decisionValidator.test.tsx` (static renders and a stubbed fetch). No validator, no browser check and no live run were used.
+
 ## Build and test
 
 ```powershell

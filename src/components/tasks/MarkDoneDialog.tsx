@@ -14,6 +14,7 @@ import {
   markDoneBlocker,
   offeredGrounds,
   soleGround,
+  storiesText,
   verifiedRunText,
   withheldGrounds,
 } from './doneGround';
@@ -34,8 +35,11 @@ function loadFailureText(error: unknown): string {
 
 /** What each ground means, under its label. */
 function groundNote(ground: DoneGround, options: DoneOptions): string {
-  if (ground === 'verified_run')
-    return verifiedRunText(options.accepted_verified_run) ?? 'An accepted coding run of the current plan, verified from runner evidence.';
+  if (ground === 'verified_run') {
+    const run = verifiedRunText(options.accepted_verified_run) ?? 'An accepted coding run of the current plan, verified from runner evidence.';
+    const stories = storiesText(options);
+    return stories ? `${run} ${stories}` : run;
+  }
   if (ground === 'done_without_coding')
     return 'For a task that needed no code change. Builder refuses it once the task has a coding run.';
   const repository = options.repository_id ? ` ${options.repository_id}` : '';

@@ -90,6 +90,8 @@ export interface DoneGroundOption {
   available: boolean;
   reason_required: boolean;
   unavailable_reason: string | null;
+  /** D-A15, on `verified_run` only: the spec's accepted stories, for a task whose active spec has approved stories. */
+  stories?: { accepted: number; total: number; text: string };
 }
 /** GET /tasks/{id}/done-options: which grounds the server allows for this task now. */
 export interface DoneOptions {

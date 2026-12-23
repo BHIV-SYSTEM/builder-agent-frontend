@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { Code2, Download, FileJson, FolderGit2, Link2, Save, Sparkles, Unlink } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { AccountSelect, type KnownAccount } from '../components/common/AccountSelect';
@@ -12,6 +12,8 @@ import { useTaskDocumentCommands } from '../components/docs/documentCommands';
 import { DocumentsPanel } from '../components/docs/DocumentsPanel';
 import { ExportFormats } from '../components/docs/ExportFormats';
 import { NiyantranPanel } from '../components/niyantran/NiyantranPanel';
+import { SPEC_TITLE_ID, SpecPanel } from '../components/specs/SpecPanel';
+import { useTaskSpecCommands } from '../components/specs/specCommands';
 import {
   HolderMarker,
   JUMP_LABELS,
@@ -1268,12 +1270,13 @@ export function TaskDetailPage() {
 
 /** Where the outcome of the viewer's last action is shown: next to the control they used. */
 type Spot = 'page' | 'brief' | 'plan' | 'save' | 'signoff' | 'records' | 'handover';
-type RecordTab = 'context' | 'records' | 'history' | 'documents';
+type RecordTab = 'context' | 'records' | 'history' | 'documents' | 'spec';
 const RECORD_TABS: [RecordTab, string][] = [
   ['context', 'Module context'],
   ['records', 'Evidence & mentoring'],
   ['history', 'History & provenance'],
   ['documents', 'Documents'],
+  ['spec', 'Spec'],
 ];
 const STATUS_OPTIONS: [BuilderTask['status'], string][] = [
   ['draft', 'Draft'],
@@ -1312,11 +1315,17 @@ export function TaskWorkspace({ id, seed }: { id: string; seed?: TaskWorkspaceSe
   const [events, setEvents] = useState<TaskEvent[]>(seed?.events ?? []);
   // The route reads stamps and run starts from the history, so it waits for the first read.
   const [eventsLoaded, setEventsLoaded] = useState(!!seed?.events);
-  const [tab, setTab] = useState<RecordTab>('records');
+  // ?tab=spec (a spec review notification links there) opens the Spec tab.
+  const [params] = useSearchParams();
+  const tabParam = params.get('tab');
+  const [tab, setTab] = useState<RecordTab>(tabParam === 'spec' ? 'spec' : 'records');
   // Once opened, the Documents tab stays mounted (hidden on the other tabs), so a running document
   // job keeps its status and polling while the person reads another tab (review fix G29).
   const [documentsOpened, setDocumentsOpened] = useState(false);
   if (tab === 'documents' && !documentsOpened) setDocumentsOpened(true);
+  // The Spec tab stays mounted the same way, so a model draft in flight keeps its status.
+  const [specOpened, setSpecOpened] = useState(false);
+  if (tab === 'spec' && !specOpened) setSpecOpened(true);
   const [busy, setBusy] = useState(false);
   const [generating, setGenerating] = useState(false);
   const [error, setError] = useState('');
@@ -1532,6 +1541,22 @@ export function TaskWorkspace({ id, seed }: { id: string; seed?: TaskWorkspaceSe
   });
   // /docx, /pdf, /ocr and /html open the Documents tab, filtered, with focus on its heading.
   const documents = useTaskDocumentCommands(() => setTab('documents'), !candidate);
+  // /triage, /spec and /stories open the Spec tab with focus on its heading; they never send a prompt.
+  useTaskSpecCommands(() => setTab('spec'), SPEC_TITLE_ID, !candidate);
+  // A ?tab=spec link also selects the Spec tab when this task is already open, and once the task
+  // shows, scrolls the tab into view.
+  const specLinkShown = useRef(false);
+  const taskShown = !!task;
+  useEffect(() => {
+    if (tabParam !== 'spec') {
+      specLinkShown.current = false;
+      return;
+    }
+    setTab('spec');
+    if (!taskShown || specLinkShown.current) return;
+    specLinkShown.current = true;
+    document.getElementById('tab-spec')?.scrollIntoView({ block: 'center' });
+  }, [tabParam, taskShown]);
 
   async function mutate(
     action: () => Promise<BuilderTask>,
@@ -2587,6 +2612,17 @@ export function TaskWorkspace({ id, seed }: { id: string; seed?: TaskWorkspaceSe
                     archived={task.archived}
                     filter={documents.filter}
                     onFilterChange={documents.setFilter}
+                  />
+                </div>
+              )}
+              {specOpened && (
+                <div hidden={tab !== 'spec'}>
+                  <SpecPanel
+                    taskId={task.id}
+                    canEdit={canEdit}
+                    archived={task.archived}
+                    isMentor={!!user?.id && user.id === task.mentor_id}
+                    nameOf={nameOf}
                   />
                 </div>
               )}

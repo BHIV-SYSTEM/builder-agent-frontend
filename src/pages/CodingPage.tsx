@@ -644,6 +644,9 @@ export function CodingPage() {
           <ul aria-label="Run context" className="flex min-w-0 flex-wrap gap-x-5 gap-y-1.5">
             {run.details.assignment.task_id && <li className="min-w-0 max-w-full"><Link to={`/tasks/${encodeURIComponent(run.details.assignment.task_id)}`} className="inline-flex max-w-full flex-wrap items-baseline gap-x-1.5 rounded-sm text-brand-300 underline-offset-2 hover:underline">
               <span className={factLabelClass}>Task</span><span className={codeClass}>{run.details.assignment.task_id.slice(0, 8)}</span></Link></li>}
+            {/* A story run (WS15 step A): its story, linked to the task's Spec tab. */}
+            {run.details.assignment.task_id && run.details.story_context?.story_key && <li className="min-w-0 max-w-full"><Link to={`/tasks/${encodeURIComponent(run.details.assignment.task_id)}?tab=spec`} className="inline-flex max-w-full flex-wrap items-baseline gap-x-1.5 rounded-sm text-brand-300 underline-offset-2 hover:underline">
+              <span className={factLabelClass}>Story</span><span className={codeClass}>{run.details.story_context.story_key}</span></Link></li>}
             {projectId && <li className="min-w-0 max-w-full"><Link to={`/workspace?project=${encodeURIComponent(projectId)}`} className="inline-flex max-w-full flex-wrap items-baseline gap-x-1.5 rounded-sm text-brand-300 underline-offset-2 hover:underline">
               <span className={factLabelClass}>Project</span><span className="break-all">{projectNames[projectId] || projectId.slice(0, 8)}</span></Link></li>}
             <ContextItem label="Source"><span className={`${codeClass} break-all text-surface-100`}>{run.details.assignment.repository_id}@{run.details.snapshot.commit.slice(0, 12)}</span></ContextItem>

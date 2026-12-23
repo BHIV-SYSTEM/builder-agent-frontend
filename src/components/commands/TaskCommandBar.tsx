@@ -6,6 +6,7 @@ import { dailyApi } from '../../services/daily';
 import { AimPreviewDialog } from '../daily/AimPreviewDialog';
 import { bothClocks, wallClock } from '../daily/clocks';
 import { handleDocumentInput } from '../docs/documentCommands';
+import { handleSpecInput } from '../specs/specCommands';
 import { CommandButton, placedCommands, type PlacedCommand } from './CommandButton';
 import { CommandInput } from './CommandInput';
 import { openCommandPalette } from './paletteEvents';
@@ -233,6 +234,8 @@ export function TaskCommandBar({ taskId }: { taskId: string }) {
       help: (query) => openCommandPalette({ query, help: true }),
       // /docx, /pdf, /ocr, /html: this task's Documents tab, filtered (deviation D1: a prompt is not sent).
       document: (name, prompt) => handleDocumentInput(name, prompt, runner.setMessage),
+      // /triage, /spec, /stories: this task's Spec tab (WS15 A-16); a prompt's note is a status, never sent.
+      spec: (name, prompt) => handleSpecInput(name, prompt, runner.setMessage),
       textRefusal: PLAIN_TEXT_REFUSAL,
     });
   };

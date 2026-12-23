@@ -28,7 +28,7 @@ import { TaskRow } from './components/dashboard/TaskRow';
 import { DoneGroundChip, DoneGroundRecord } from './components/tasks/DoneGroundChip';
 import {
   cannotMarkDoneText, DONE_CHIP_TEXT, DONE_GROUND_LABELS, doneChip, doneReasonProblem, markDoneBlocker, notVerifiedCount,
-  offeredGrounds, soleGround, verifiedRunText, withheldGrounds,
+  offeredGrounds, soleGround, storiesText, verifiedRunText, withheldGrounds,
 } from './components/tasks/doneGround';
 import { MarkDoneDialog } from './components/tasks/MarkDoneDialog';
 import {
@@ -396,6 +396,17 @@ describe('Honesty checks (AT-WS1-17)', () => {
     expect(cannotMarkDoneText('not_task_editor')).toBe('Only the task creator or its assigned builder can mark it done.');
     expect(cannotMarkDoneText('Some server sentence.')).toBe('Some server sentence.');
     expect(verifiedRunText(null)).toBeNull();
+    // D-A15 (IR-7): the server's story count on the verified-run ground, when it sent one.
+    const counted: DoneOptions = {
+      ...verified,
+      grounds: [{ ...verified.grounds[0], stories: { accepted: 2, total: 2, text: '2 of 2 stories accepted' } }, ...verified.grounds.slice(1)],
+    };
+    expect(storiesText(counted)).toBe("The task's spec: 2 of 2 stories accepted.");
+    expect(storiesText(verified)).toBeNull();
+    // The static markup escapes the apostrophe.
+    expect(text(dialog(counted)).replace(/&#x27;/g, "'")).toContain(
+      "Accepted coding run run-1234, verified by a test double — not real execution. The task's spec: 2 of 2 stories accepted.",
+    );
     expect(DONE_GROUND_LABELS).toEqual({
       verified_run: 'Done (verified run)',
       done_without_coding: 'Done without coding (reason)',
@@ -592,6 +603,9 @@ describe('Not verification-ready repositories and the done chips (AT-WS1-22)', (
     expect(readinessText('completion_not_verified')).toBe(READINESS_TEXT.completion_not_verified);
     expect(READINESS_TEXT.completion_not_verified).toBe('The accepted coding run is not verified by a container run (or a labelled test double the server allows), so it cannot be submitted.');
     expect(READINESS_TEXT.honesty_block_present).toBe('The accepted coding run has an honesty block, so it cannot be submitted.');
+    expect(readinessText('spec_stories_not_accepted')).toBe(
+      "Every story of the task's approved spec needs an accepted run of its current content, verified from real container evidence and accepted by its distinct reviewer, before submitting.",
+    );
   });
 });
 

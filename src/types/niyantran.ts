@@ -144,6 +144,15 @@ export interface NiyantranReadiness {
   can_resubmit: boolean;
   /** Codes such as accepted_coding_run_required or niyantran_review_pending. */
   blockers: string[];
+  /** D-A15: "N of M stories accepted", only for a task whose active spec has approved stories. */
+  stories?: StoryCount;
+}
+
+/** The server's count of a spec's accepted stories (D-A15), with its fixed text. */
+export interface StoryCount {
+  accepted: number;
+  total: number;
+  text: string;
 }
 
 /** The recorded outcome of a progress note or submission (integration action). */

@@ -18,6 +18,7 @@ import {
   useDocumentTarget,
   type DocumentTargetKind,
 } from '../docs/documentCommands';
+import { isSpecCommand, runSpecCommand, SPEC_COMMAND_NOTE, SPEC_COMMAND_REFUSAL, useSpecTarget } from '../specs/specCommands';
 import { COMMANDS_BUTTON_ID, isPaletteShortcut, onOpenCommandPalette } from './paletteEvents';
 import {
   argumentLabel,
@@ -208,25 +209,31 @@ export interface PaletteDetailProps {
    * they are browser commands and cannot run where no page handles them.
    */
   documentTarget?: DocumentTargetKind | null;
+  /** Whether a task page handles the spec commands (/triage, /spec, /stories) now. */
+  specTarget?: boolean;
 }
 
 /** One command: what it does, what it may change, why it is unavailable, its prompt and Run. */
-export function PaletteDetail({ idBase, command, context, prompt, needsTask, tasks, taskId, busy, message, onPrompt, onTask, onRun, onBack, documentTarget = null }: PaletteDetailProps) {
+export function PaletteDetail({ idBase, command, context, prompt, needsTask, tasks, taskId, busy, message, onPrompt, onTask, onRun, onBack, documentTarget = null, specTarget = false }: PaletteDetailProps) {
   const reasons = reasonsText(command);
   // The document commands run in the browser, on the page that handles them; a prompt is never sent (D1).
   const documentCommand = command.handler === 'ui' && isDocumentCommand(command.name);
-  const runnable = command.available && (documentCommand ? !!documentTarget : command.handler !== 'ui' && (!needsTask || !!taskId));
-  const tooLong = !documentCommand && prompt.trim().length > command.prompt_max;
+  // So do the spec commands (WS15 A-16): only an open task page handles them.
+  const specCommand = command.handler === 'ui' && isSpecCommand(command.name);
+  const runnable = command.available && (documentCommand ? !!documentTarget : specCommand ? specTarget : command.handler !== 'ui' && (!needsTask || !!taskId));
+  const tooLong = !documentCommand && !specCommand && prompt.trim().length > command.prompt_max;
   const reasonId = `${idBase}-run-reason`;
   const blocked = !command.available
     ? reasons || 'Not available here.'
     : documentCommand && !documentTarget
       ? documentCommandPlace(command.name)
-      : needsTask && !taskId
-        ? 'Choose the task to start.'
-        : tooLong
-          ? `The prompt can have at most ${command.prompt_max} characters.`
-          : '';
+      : specCommand && !specTarget
+        ? SPEC_COMMAND_REFUSAL
+        : needsTask && !taskId
+          ? 'Choose the task to start.'
+          : tooLong
+            ? `The prompt can have at most ${command.prompt_max} characters.`
+            : '';
   const daily = command.name === 'start' || command.name === 'stop';
   return (
     <div className="space-y-4" data-testid="palette-detail">
@@ -239,6 +246,7 @@ export function PaletteDetail({ idBase, command, context, prompt, needsTask, tas
         <p className="text-sm text-surface-400">Runs for: {contextText(context)}.</p>
         {daily && <p className="text-sm font-medium text-surface-200">{ATTENDANCE_NOTE}</p>}
         {documentCommand && <p className="text-sm font-medium text-surface-200">{DOCUMENT_PROMPT_NOTE}</p>}
+        {specCommand && <p className="text-sm font-medium text-surface-200">{SPEC_COMMAND_NOTE}</p>}
       </div>
       {needsTask && (
         <div className="space-y-1.5">
@@ -297,7 +305,7 @@ export function PaletteDetail({ idBase, command, context, prompt, needsTask, tas
         </p>
       )}
       <div className="flex flex-wrap items-center gap-2">
-        {(command.handler !== 'ui' || documentCommand) && (
+        {(command.handler !== 'ui' || documentCommand || specCommand) && (
           <Button
             loading={busy}
             disabled={!runnable || tooLong}
@@ -371,6 +379,7 @@ export function PaletteDialog({
   const idBase = `palette-${useId().replace(/[^A-Za-z0-9_-]/g, '')}`;
   const state = useCommandList(context);
   const documentTarget = useDocumentTarget();
+  const specTarget = useSpecTarget();
   const [recent] = useState(readRecentCommands);
   const [query, setQuery] = useState(request.help ? '' : request.query);
   const [combo, dispatch] = useReducer(comboReducer, { ...CLOSED_COMBO, open: true });
@@ -469,6 +478,7 @@ export function PaletteDialog({
           onRun={() => onRun(command.name, prompt, needsTask ? { kind: 'task', id: taskId } : context)}
           onBack={() => setSelected(null)}
           documentTarget={documentTarget}
+          specTarget={specTarget}
         />
       ) : (
         <PaletteList
@@ -556,6 +566,14 @@ export function CommandPalette() {
               flushSync(() => setRequest(null));
               rememberCommand(name);
               runDocumentCommand(name);
+              return;
+            }
+            if (isSpecCommand(name)) {
+              // So is a spec command (WS15 A-16): the palette closes, then the task page opens its
+              // Spec tab and focuses its heading. Nothing is sent.
+              flushSync(() => setRequest(null));
+              rememberCommand(name);
+              runSpecCommand(name);
               return;
             }
             void runner.run(name, prompt, target).then((ok) => {
