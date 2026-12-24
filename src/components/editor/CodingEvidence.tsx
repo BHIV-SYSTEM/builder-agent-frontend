@@ -123,7 +123,7 @@ export function CodingPlanPanel({ run, honesty, ticked, onTick, canAcknowledge =
     </section> : <PlanEmptyState status={run.status} />}
     {(data.plan || shownHonesty) && <HonestyChecks honesty={shownHonesty} ticked={ticked} onTick={onTick} canAcknowledge={canAcknowledge} acknowledged={acknowledged} />}
     <p className="max-w-prose rounded-lg border border-surface-700 bg-surface-800/50 px-3 py-2 text-surface-200">
-      {executed ? 'This approved plan was materialised in an isolated workspace. Exit codes and logs are in Tests & terminal.' : run.status === 'running' ? 'Isolated execution is in progress; no command result is recorded yet.' : NOT_EXECUTED}
+      {executed ? 'This approved plan was materialised in an isolated workspace. Exit codes and logs are in Tests.' : run.status === 'running' ? 'Isolated execution is in progress; no command result is recorded yet.' : NOT_EXECUTED}
     </p>
     {attempts.length > 0 && <details className="group rounded-lg border border-surface-700 p-3" open={!!data.failure}>
       <summary className="flex cursor-pointer list-none items-center gap-1.5 font-semibold text-white [&::-webkit-details-marker]:hidden">
@@ -175,7 +175,7 @@ function ResultRow({ result }: { result: CodingResult }) {
   </details>;
 }
 
-/** Tests & terminal tab: actual command results with exit codes, then the approved command scope. */
+/** Tests tab: actual command results with exit codes, then the approved command scope. */
 export function CodingTestsPanel({ run }: { run: CodingRun }) {
   const data = run.details;
   const results = data.execution?.commands || [];

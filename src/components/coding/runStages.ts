@@ -87,7 +87,7 @@ export function stepperFor(status: string, facts: StageFacts = {}): StageView[] 
   return views;
 }
 
-export type RunTab = 'plan' | 'diff' | 'tests' | 'files' | 'evidence';
+export type RunTab = 'plan' | 'diff' | 'tests' | 'files' | 'evidence' | 'terminal';
 
 /** The tab that shows the newest evidence: terminal output once execution starts, otherwise the plan. */
 export const defaultTabFor = (run: CodingRun): RunTab => (run.status === 'running' || run.details.execution ? 'tests' : 'plan');

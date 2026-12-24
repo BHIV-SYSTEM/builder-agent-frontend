@@ -17,6 +17,7 @@ import { runCommandsWorkflow } from './commands_workflow.mjs';
 import { runDailyWorkflow } from './daily_workflow.mjs';
 import { runDocumentsWorkflow } from './documents_workflow.mjs';
 import { runSpecWorkflow, SPEC_DOUBLES } from './spec_workflow.mjs';
+import { runTerminalWorkflow, TERMINAL_DOUBLES } from './terminal_workflow.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 // Prefer ../upstream-backend when it exists: a workspace can also hold an older sibling checkout
@@ -48,9 +49,14 @@ const documentsOnly = process.argv.includes('--documents');
 if (documentsOnly && (daily || schemaRecovery)) throw new Error('Run --documents on its own.');
 // --specs runs only registration and the spec workflow (tests/spec_workflow.mjs, WS15 step A): Direct by
 // default, a track override, template drafts, approvals, readiness and a story run planned by the
-// labelled coding model double; the full suite runs it last.
+// labelled coding model double; the full suite runs it just before the terminal workflow.
 const specsOnly = process.argv.includes('--specs');
 if (specsOnly && (daily || schemaRecovery || documentsOnly)) throw new Error('Run --specs on its own.');
+// --terminal runs only registration and the sandbox terminal workflow (tests/terminal_workflow.mjs, WS14 v1):
+// the labelled offline terminal double, the reviewer's read access and a command stopped in place after
+// restarting the API with two switches toggled; the full suite runs it last.
+const terminalOnly = process.argv.includes('--terminal');
+if (terminalOnly && (daily || schemaRecovery || documentsOnly || specsOnly)) throw new Error('Run --terminal on its own.');
 const evidenceDir = process.env.BHIV_EVIDENCE_DIR
   ? path.resolve(process.env.BHIV_EVIDENCE_DIR)
   : path.join(root, 'review_packets/evidence');
@@ -139,6 +145,11 @@ try {
     REQUIRE_HUMAN_APPROVAL: 'true',
     BHIV_BROWSER_CODING_BASE: codingTemporary,
     ARTIFACT_STORE_ROOT: artifactTemporary,
+    // The sandbox terminal's decision switches at their defaults (WS14 A-17): the fixture API also reads
+    // the backend's own .env, which must not flip them; restartApi's extraEnv still wins.
+    TERMINAL_REVIEWER_CAN_READ: 'false',
+    TERMINAL_END_SESSION_ON_TIMEOUT: 'true',
+    TERMINAL_SNAPSHOT_BEFORE_APPROVAL: 'true',
     ...(daily ? { BHIV_BROWSER_FAKE_NIYANTRAN: '1' } : {}),
     GROQ_API_KEY: '',
     OPENROUTER_API_KEY: '',
@@ -298,6 +309,8 @@ try {
     await runDocumentsWorkflow({ page, api, until, uiBase, token, temporary, evidenceDir, results, restartApi });
   } else if (specsOnly) {
     await runSpecWorkflow({ page, click, waitText, textVisible, until, uiBase, apiBase, evidenceDir, results });
+  } else if (terminalOnly) {
+    await runTerminalWorkflow({ page, click, waitText, textVisible, until, uiBase, apiBase, evidenceDir, results, restartApi });
   } else {
     await page.goto(uiBase + '/#/settings');
     await waitText('Database ready');
@@ -584,6 +597,10 @@ try {
     // WS15 step A: its own synthetic task and story run as the coding fixture owner. Template drafts and
     // the labelled coding model double only; the documents mode the API was left in is not used.
     await runSpecWorkflow({ page, click, waitText, textVisible, until, uiBase, apiBase, evidenceDir, results });
+    // WS14 sandbox terminal: runs last, because it restarts the API with two switches toggled
+    // (TERMINAL_REVIEWER_CAN_READ=true, TERMINAL_END_SESSION_ON_TIMEOUT=false). The labelled offline
+    // terminal double only; no container.
+    await runTerminalWorkflow({ page, click, waitText, textVisible, until, uiBase, apiBase, evidenceDir, results, restartApi });
   }
   assert.deepEqual(errors, []);
   results.push('no browser page errors');
@@ -596,7 +613,9 @@ try {
           ? 'browser-results-documents.json'
           : specsOnly
             ? 'browser-results-specs.json'
-            : 'browser-results.json',
+            : terminalOnly
+              ? 'browser-results-terminal.json'
+              : 'browser-results.json',
     ),
     JSON.stringify(
       {
@@ -608,7 +627,9 @@ try {
             ? 'registration and the documents workflow only (--documents)'
             : specsOnly
               ? 'registration and the spec workflow only (--specs)'
-              : 'full suite',
+              : terminalOnly
+                ? 'registration and the terminal workflow only (--terminal)'
+                : 'full suite',
         checks: results,
         provider: 'deterministic offline test double',
         niyantran: daily ? 'in-process FakeNiyantran test double (synthetic accounts and tasks, no network)' : 'off',
@@ -616,11 +637,14 @@ try {
           ? 'not exercised'
           : specsOnly
             ? 'not exercised: the story run is planned by the labelled coding model double (offline-browser-model-double) and never approved or executed'
-            : 'explicit offline test double; no real container execution',
-        spec_tools: daily || documentsOnly ? 'not exercised' : SPEC_DOUBLES,
-        document_tools: daily || specsOnly
+            : terminalOnly
+              ? 'not exercised: the run is planned by the labelled coding model double (offline-browser-model-double) and approved through the API, never executed'
+              : 'explicit offline test double; no real container execution',
+        spec_tools: daily || documentsOnly || terminalOnly ? 'not exercised' : SPEC_DOUBLES,
+        document_tools: daily || specsOnly || terminalOnly
           ? 'not exercised'
           : 'WS7 steps 1a and 1b: Brief as DOCX and Packet as HTML built by the API process; uploads to a disposable blob store; document jobs by the backend\'s labelled offline test double (BHIV_BROWSER_DOCUMENTS=double), then the API restarted with BHIV_BROWSER_DOCUMENTS=double_slow (the same double, each job waiting about 4 s, for Cancel and typing during an import), then with BHIV_BROWSER_DOCUMENTS=unavailable (a runner whose docker executable does not exist); no document container ran',
+        terminal_tools: daily || documentsOnly || specsOnly ? 'not exercised' : TERMINAL_DOUBLES,
         transport: 'real HTTP',
         database: schemaRecovery
           ? 'temporary legacy SQLite upgraded with a verified backup'
