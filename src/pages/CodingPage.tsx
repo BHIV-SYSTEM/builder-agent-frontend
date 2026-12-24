@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
-  ChevronDown, ChevronRight, Download, FileDiff, FolderTree, Info, ListChecks, Loader2, Plus, RefreshCw, ScrollText, SquareTerminal, X,
+  ChevronDown, ChevronRight, Download, FileDiff, FolderTree, Info, ListChecks, Loader2, Plus, RefreshCw, ScrollText, SquareTerminal, Terminal, X,
 } from 'lucide-react';
 import { Button } from '../components/common/Button';
 import { CodingEvidence, CodingFailureNotice, CodingPlanPanel, CodingTestsPanel } from '../components/editor/CodingEvidence';
@@ -26,18 +26,22 @@ import { RunStepper } from '../components/coding/RunStepper';
 import { groupRunsByTurn, runBandTurn, runHolders, RUN_GROUPS, statusTone } from '../components/coding/runTurns';
 import { codeClass, factLabelClass, fieldClass, hintClass, labelClass } from '../components/coding/ui';
 import { HolderMarker, initialsOf, TurnBand } from '../components/route';
+import { TerminalPanel } from '../components/terminal/TerminalPanel';
+import { TAB_LABEL, TESTS_TAB_LABEL, terminalTabVisible, type TerminalAccess } from '../components/terminal/terminal';
 import { useAuth } from '../context/AuthContext';
 import { ApiError, projectsApi } from '../services/api';
 import { AGENT_STOP_CODES, codingApi, codingStatus, errorCode, errorText, outcomeUncertain, type RepeatOptions } from '../services/coding';
+import { listForRun } from '../services/terminal';
 import { personLabel, personName, usersApi } from '../services/users';
 import type { CodingCapabilities, CodingHonesty, CodingRepository, CodingRun, CodingRunSummary } from '../types/coding';
 
 const TABS: { id: RunTab; label: string; icon: typeof ListChecks }[] = [
   { id: 'plan', label: 'Plan', icon: ListChecks },
   { id: 'diff', label: 'Diff', icon: FileDiff },
-  { id: 'tests', label: 'Tests & terminal', icon: SquareTerminal },
+  { id: 'tests', label: TESTS_TAB_LABEL, icon: SquareTerminal },
   { id: 'files', label: 'Files', icon: FolderTree },
   { id: 'evidence', label: 'Evidence', icon: ScrollText },
+  { id: 'terminal', label: TAB_LABEL, icon: Terminal },
 ];
 const CANCELLABLE = ['inspected', 'planning', 'awaiting_approval', 'approved', 'running', 'blocked'];
 const REVIEWABLE = ['completed_pending_review', 'blocked', 'test_failed', 'timed_out'];
@@ -177,6 +181,8 @@ export function CodingPage() {
   const [projectNames, setProjectNames] = useState<Record<string, string>>({});
   // "Name <email>" of run owners, reviewers and review authors who are not enrolled reviewers, by account ID.
   const [accountNames, setAccountNames] = useState<Record<string, string>>({});
+  // Whether the run's reviewer may read its sandbox terminal (the server's answer, once per run).
+  const [terminalAccess, setTerminalAccess] = useState<{ runId: string; access: TerminalAccess } | null>(null);
   const requestedNames = useRef(new Set<string>());
   const session = useRef(0);
   const selection = useRef(0);
@@ -192,6 +198,9 @@ export function CodingPage() {
   const tabBody = useRef<HTMLDivElement>(null);
   const owner = !!run && run.owner_id === user?.id;
   const reviewer = !!run && run.reviewer_id === user?.id && !owner;
+  const reviewerAccess: TerminalAccess = run && terminalAccess?.runId === run.id ? terminalAccess.access : 'unknown';
+  const terminalVisible = terminalTabVisible({ owner, reviewerAccess });
+  const tabs = terminalVisible ? TABS : TABS.filter(item => item.id !== 'terminal');
   const attemptsLeft = !!run && run.details.model_attempts < run.details.assignment.model_attempt_budget;
   const runBusy = run ? actions.busy[run.id] : undefined;
   const polls = !!runBusy?.polls;
@@ -208,7 +217,8 @@ export function CodingPage() {
   // The newest evidence is shown whenever a different run or a new status appears;
   // a tab the user picks applies until then (derived synchronously, no effect race).
   const stage = run ? `${run.id}:${run.status}` : '';
-  const tab: RunTab = run ? (tabChoice?.stage === stage ? tabChoice.tab : defaultTabFor(run)) : 'plan';
+  const chosenTab: RunTab = run ? (tabChoice?.stage === stage ? tabChoice.tab : defaultTabFor(run)) : 'plan';
+  const tab: RunTab = run && chosenTab === 'terminal' && !terminalVisible ? defaultTabFor(run) : chosenTab;
   /**
    * A tab the user picks also brings the tab bar to the top of the run panel (lg) and, optionally, an
    * anchor into view and an element into focus.
@@ -280,6 +290,19 @@ export function CodingPage() {
     deepLinked.current = runParam;
     if (currentId.current !== runParam) void selectRun(runParam);
   }, [capabilities, runParam]);
+
+  // The run's reviewer sees the Terminal tab only after GET /terminal/sessions?run_id= answered with the
+  // reviewer role (TERMINAL_REVIEWER_CAN_READ on); a 404, a 503 or any failure keeps it hidden. The
+  // owner never makes this call.
+  useEffect(() => {
+    if (!run || !reviewer) return;
+    const id = run.id;
+    let active = true;
+    listForRun(id)
+      .then(view => { if (active) setTerminalAccess({ runId: id, access: view.viewer.role === 'reviewer' ? 'granted' : 'denied' }); })
+      .catch(() => { if (active) setTerminalAccess({ runId: id, access: 'denied' }); });
+    return () => { active = false; };
+  }, [run?.id, reviewer]);
 
   // Poll while the server reports planning/running or a plan/execute request for this run is in flight.
   useEffect(() => {
@@ -451,7 +474,7 @@ export function CodingPage() {
   const exportingRun = !!run && actions.exporting[run.id]?.scope === 'export';
 
   function moveTab(event: KeyboardEvent<HTMLButtonElement>) {
-    const order = TABS.map(item => item.id);
+    const order = tabs.map(item => item.id);
     const index = order.indexOf(tab);
     const next = event.key === 'ArrowRight' ? order[(index + 1) % order.length]
       : event.key === 'ArrowLeft' ? order[(index - 1 + order.length) % order.length]
@@ -715,7 +738,7 @@ export function CodingPage() {
             <span className={`${codeClass} font-semibold text-white`}>{run.details.assignment.task_ref}</span><span className={`ml-3 ${tone.text}`}>{codingStatus(run.status)}</span>
           </p>}
           <div role="tablist" aria-label="Run views" className="flex flex-wrap gap-x-1 px-2">
-            {TABS.map(item => {
+            {tabs.map(item => {
               const selected = tab === item.id;
               const Icon = item.icon;
               // The selected tab is a location: ink weight and an ink bar, never the register ink.
@@ -737,6 +760,7 @@ export function CodingPage() {
             <DiffView diff={run.details.diff} />
           </div>}
           {tab === 'tests' && <CodingTestsPanel run={run} />}
+          {tab === 'terminal' && terminalVisible && <TerminalPanel key={run.id} run={run} />}
           {tab === 'files' && <FilesView run={run} onOpenDiff={path => chooseTab('diff', diffAnchor(path))} />}
           {tab === 'evidence' && <div className="space-y-5">
             <div className="flex flex-wrap items-start gap-3">
