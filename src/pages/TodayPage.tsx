@@ -12,7 +12,7 @@ import { EodTaskCard, textSourceText } from '../components/daily/EodTaskCard';
 import { ATTENDANCE_NOTE } from '../components/commands/useCommandRunner';
 import { ApiError } from '../services/api';
 import { errorText } from '../services/coding';
-import { dailyApi } from '../services/daily';
+import { dailyApi, EOD_DRAFTS_TIMEOUT_TEXT } from '../services/daily';
 import { isIntegrationDisabled, niyantranErrorText } from '../services/niyantran';
 import type { AimPreview, DailyPreferences, DailyTaskView, DailyToday, EodDraft, EodTaskDraft } from '../types/daily';
 
@@ -20,6 +20,14 @@ import type { AimPreview, DailyPreferences, DailyTaskView, DailyToday, EodDraft,
 export const NO_AIM_POSTED_TEXT =
   'Builder has not posted an aim today. If your Niyantran aim is empty, Niyantran will create one from the task title when this note is posted.';
 export const END_OF_DAY_ID = 'end-of-day';
+/**
+ * The notice after a failed draft request. D-W76: after a timeout the server may still be making the
+ * drafts, so its text stands alone (reload, never ask again), never "could not be made".
+ */
+export const eodDraftsFailureText = (error: unknown) =>
+  error instanceof ApiError && error.message === EOD_DRAFTS_TIMEOUT_TEXT
+    ? EOD_DRAFTS_TIMEOUT_TEXT
+    : `End-of-day drafts could not be made: ${errorText(error)}`;
 /** "Preview and post AIM" and the section heading: where focus goes when the AIM preview closes. */
 export const TODAY_AIM_BUTTON_ID = 'today-preview-aim';
 export const TODAY_AIM_TITLE_ID = 'today-aim-title';
@@ -335,7 +343,7 @@ export function TodayPage() {
       setDraftSource({ text_source: result.text_source, text_source_reason: result.text_source_reason });
       await load();
     } catch (error) {
-      if (live.current) setNotice({ kind: 'error', text: `End-of-day drafts could not be made: ${errorText(error)}` });
+      if (live.current) setNotice({ kind: 'error', text: eodDraftsFailureText(error) });
     } finally {
       if (live.current) setDrafting(false);
     }

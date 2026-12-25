@@ -42,6 +42,7 @@ import { useCommandRunner } from '../components/commands/useCommandRunner';
 import { CodeMirrorEditor } from '../components/editor/CodeMirrorEditor';
 import { ReviewEvidence } from '../components/editor/ReviewEvidence';
 import { AI_TONE, APPROVAL_TONE } from '../components/layout/TopNav';
+import { modelCallSummary } from '../components/models/modelText';
 import {
   executeApprovalAction,
   executePromptSubmission,
@@ -278,8 +279,9 @@ export function PendingProposalCard({
       {/* Padding lives on the inner wrapper so the scroll body itself can shrink to zero. */}
       <div data-testid="pending-proposal-body" className="min-h-0 flex-1 overflow-y-auto">
         <div className="space-y-2 px-3.5 py-2.5">
+          {/* WS16: a Claude or OpenAI proposal names its provider, key label and model. */}
           <p className="text-surface-300 break-words">
-            Model: {job.model || job.ai_provider || 'not recorded'}
+            Model: {modelCallSummary(job.model_call) ?? (job.model || job.ai_provider || 'not recorded')}
           </p>
           {job.explanation && (
             <p className="text-surface-300 bg-surface-950/60 p-2.5 rounded border border-surface-800 leading-relaxed whitespace-pre-wrap break-words">

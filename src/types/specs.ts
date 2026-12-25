@@ -7,6 +7,7 @@
  * Fields that a server may leave out are optional or nullable; the service's readers
  * (services/specs.ts) turn a missing value into "not available", never into "yes".
  */
+import type { ModelCallRecord } from './models';
 
 /** The three triage tracks. Direct is the default and has no spec (REQ-4). */
 export const TRACKS = ['direct', 'light', 'full'] as const;
@@ -283,6 +284,11 @@ export interface VersionSummary {
   created_by: string;
   created_at: string | null;
   updated_at: string | null;
+  /**
+   * WS16: the model-call/1 record of a Claude or OpenAI model draft. The reader keeps it only when it
+   * is a record, so Gemini, double and older versions have no such key.
+   */
+  model_call?: ModelCallRecord | null;
 }
 
 /** GET /specs/{id}/artifacts/{aid} (and the answer of each version write). */
@@ -460,6 +466,11 @@ export interface DraftAttempt {
   created_by: string;
   created_at: string | null;
   finished_at: string | null;
+  /**
+   * WS16: the model-call/1 record of a Claude or OpenAI attempt. The server sends null for Gemini and
+   * the doubles; the reader keeps the key only for a record.
+   */
+  model_call?: ModelCallRecord | null;
 }
 
 /** POST /specs/{id}/drafts: the attempt and, when one was stored, the new draft version. */

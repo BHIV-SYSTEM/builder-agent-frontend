@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { StaticRouter } from 'react-router-dom/server';
 import { ApiError, setApiBaseUrl } from './services/api';
-import { commandFailure, commandsApi, contextKey, contextParam, GLOBAL_CONTEXT, normalizeCommandList, UNKNOWN_COMMAND_TEXT } from './services/commands';
+import { commandFailure, commandsApi, contextKey, contextParam, GLOBAL_CONTEXT, invokeTimeoutMs, normalizeCommandList, UNKNOWN_COMMAND_TEXT } from './services/commands';
 import {
   argumentLabel,
   contextFromLocation,
@@ -298,6 +298,37 @@ describe('Command service', () => {
     await commandsApi.invoke({ command: 'stop', prompt: '', context: GLOBAL_CONTEXT }, 'fixed-key-123', BUILDER.id);
     expect(JSON.parse(bare.mock.calls[0][1].body)).toEqual({ command: 'stop', context: GLOBAL_CONTEXT });
     expect(new Headers(bare.mock.calls[0][1].headers).get('Idempotency-Key')).toBe('fixed-key-123');
+  });
+
+  it('gives /stop the end-of-day drafts’ 5-minute window and every other command 45 s (D-W76)', async () => {
+    expect(invokeTimeoutMs('stop')).toBe(300000);
+    expect(invokeTimeoutMs('start')).toBe(45000);
+    expect(invokeTimeoutMs('help')).toBe(45000);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const signals: AbortSignal[] = [];
+      const fetcher = vi.fn(
+        (_url: string, init: RequestInit) =>
+          new Promise<Response>((_resolve, reject) => {
+            if (init.signal) signals.push(init.signal);
+            init.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')));
+          }),
+      );
+      vi.stubGlobal('fetch', fetcher);
+      setApiBaseUrl(BASE);
+      const stop = commandsApi.invoke({ command: 'stop', context: GLOBAL_CONTEXT }, 'stop-key-0001', BUILDER.id).catch((error: unknown) => error);
+      const start = commandsApi.invoke({ command: 'start', context: GLOBAL_CONTEXT }, 'start-key-0001', BUILDER.id).catch((error: unknown) => error);
+      await vi.waitFor(() => expect(fetcher).toHaveBeenCalledTimes(2));
+      vi.advanceTimersByTime(45001);
+      expect(signals.map((signal) => signal.aborted)).toEqual([false, true]);
+      vi.advanceTimersByTime(300000 - 45001);
+      expect(signals[0].aborted).toBe(true);
+      // A timed-out /stop keeps its Idempotency-Key advice: a retry is answered from the server's record.
+      expect(await stop).toMatchObject({ status: 0, message: expect.stringContaining('timed out') });
+      expect(await start).toMatchObject({ status: 0 });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('words refusals with the server reasons and says when the outcome is unknown', () => {

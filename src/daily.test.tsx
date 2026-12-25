@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { StaticRouter } from 'react-router-dom/server';
 import { ApiError, setApiBaseUrl } from './services/api';
-import { confirmAim, dailyApi } from './services/daily';
+import { confirmAim, dailyApi, EOD_DRAFTS_TIMEOUT_MS, EOD_DRAFTS_TIMEOUT_TEXT } from './services/daily';
 import { PROGRESS_ALLOWED_STATUSES, normalizeTaskStatus, progressGate } from './services/niyantran';
 import {
   aimErrorText,
@@ -63,6 +63,7 @@ import { DashboardPage } from './pages/DashboardPage';
 import { SettingsPage } from './pages/SettingsPage';
 import {
   aimPostBlocker,
+  eodDraftsFailureText,
   NO_AIM_POSTED_TEXT,
   taskDraftFrom,
   TODAY_AIM_BUTTON_ID,
@@ -265,7 +266,7 @@ describe('End of day (AT-WS4-15)', () => {
 
   it('labels where the end-of-day wording came from: template text or AI-drafted text', () => {
     expect(textSourceText('template', 'paid_tier_required')).toBe('Template text (paid tier not confirmed).');
-    expect(textSourceText('template', 'ai_provider_not_gemini')).toBe('Template text (the server’s AI provider is not Gemini).');
+    expect(textSourceText('template', 'ai_provider_not_gemini')).toBe('Template text (the server has no AI provider set).');
     expect(textSourceText('template', 'model_failed')).toBe('Template text (the model draft did not pass Builder’s checks).');
     expect(textSourceText('model', null)).toBe(
       'Drafted by the model and checked against Builder’s evidence (AI-drafted text): read and edit it before posting.',
@@ -680,6 +681,47 @@ describe('AIM preview and confirm', () => {
     expect(JSON.parse(fetcher.mock.calls[3][1].body)).toEqual({ source: 'auto', task_ids: ['t1'] });
     // Never attendance, salary, aim sync or start/end-day routes.
     for (const [url] of fetcher.mock.calls) expect(String(url)).not.toMatch(/attendance|salary|sync|start-?day|end-?day|biometric|device-?session/i);
+  });
+
+  it('gives end-of-day drafts a 5-minute window and, after a timeout, says to reload, never to ask again (D-W76)', async () => {
+    expect(EOD_DRAFTS_TIMEOUT_MS).toBe(300000);
+    expect(EOD_DRAFTS_TIMEOUT_TEXT).toBe(
+      'The end-of-day draft request timed out after 5 minutes, but the server may still be making the drafts. Reload to see the drafts; do not request them again.',
+    );
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      let signal: AbortSignal | undefined;
+      const fetcher = vi.fn(
+        (_url: string, init: RequestInit) =>
+          new Promise<Response>((_resolve, reject) => {
+            signal = init.signal ?? undefined;
+            signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')));
+          }),
+      );
+      vi.stubGlobal('fetch', fetcher);
+      setApiBaseUrl(BASE);
+      const outcome = dailyApi.eodDrafts({ task_ids: ['t1'] }).catch((error: unknown) => error);
+      await vi.waitFor(() => expect(fetcher).toHaveBeenCalled());
+      // Not the 15 s default: one Claude or OpenAI draft may take up to 120 s, one task after another.
+      vi.advanceTimersByTime(15001);
+      expect(signal?.aborted).toBe(false);
+      vi.advanceTimersByTime(EOD_DRAFTS_TIMEOUT_MS - 15001);
+      expect(signal?.aborted).toBe(true);
+      const error = await outcome;
+      expect(error).toBeInstanceOf(ApiError);
+      expect(error).toMatchObject({ status: 0, message: EOD_DRAFTS_TIMEOUT_TEXT });
+      expect((error as Error).message).not.toMatch(/retry/i);
+      // The Today page shows it alone: the drafts may still be made, so never "could not be made".
+      expect(eodDraftsFailureText(error)).toBe(EOD_DRAFTS_TIMEOUT_TEXT);
+    } finally {
+      vi.useRealTimers();
+    }
+    // Any other failure keeps its own text, and the page keeps its prefix.
+    vi.stubGlobal('fetch', vi.fn(async () => json({ detail: 'Not allowed.', code: 'forbidden' }, 403)));
+    setApiBaseUrl(BASE);
+    const refused = await dailyApi.eodDrafts({ task_ids: ['t1'] }).catch((error: unknown) => error);
+    expect(refused).toMatchObject({ status: 403, message: 'Not allowed.' });
+    expect(eodDraftsFailureText(refused)).toBe('End-of-day drafts could not be made: Not allowed. (forbidden)');
   });
 });
 

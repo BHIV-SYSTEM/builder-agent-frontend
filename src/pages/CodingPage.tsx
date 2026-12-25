@@ -5,7 +5,7 @@ import {
 } from 'lucide-react';
 import { Button } from '../components/common/Button';
 import { CodingEvidence, CodingFailureNotice, CodingPlanPanel, CodingTestsPanel } from '../components/editor/CodingEvidence';
-import { activitySummary as summarizeActivity, formatWhen, registryTag } from '../components/coding/activity';
+import { activitySummary as summarizeActivity, formatWhen, modelContextSuffix, registryTag } from '../components/coding/activity';
 import { CompletionChip } from '../components/coding/CompletionChip';
 import { CopyButton } from '../components/coding/Digest';
 import { ApprovePlanButton, ApproveReason, flagInputId, HONESTY_PANEL_ID, HONESTY_TITLE_ID } from '../components/coding/HonestyChecks';
@@ -674,7 +674,8 @@ export function CodingPage() {
               <span className={factLabelClass}>Project</span><span className="break-all">{projectNames[projectId] || projectId.slice(0, 8)}</span></Link></li>}
             <ContextItem label="Source"><span className={`${codeClass} break-all text-surface-100`}>{run.details.assignment.repository_id}@{run.details.snapshot.commit.slice(0, 12)}</span></ContextItem>
             <ContextItem label="Agent"><span className={`${codeClass} break-all text-surface-100`}>{run.details.agent.id}@{run.details.agent.version}</span><span className="text-surface-300">({registryTag(run.details.agent.registry_status)})</span></ContextItem>
-            <ContextItem label="Model"><span className={`${codeClass} break-all text-surface-100`}>{run.details.model.provider}/{run.details.model.model}</span><span className="text-surface-400">declared</span></ContextItem>
+            {/* WS16: a profile with a key label reads "declared · Plan credits" (the pinned profile names its key label, never a key). */}
+            <ContextItem label="Model"><span className={`${codeClass} break-all text-surface-100`}>{run.details.model.provider}/{run.details.model.model}</span><span className="text-surface-400">{`declared${modelContextSuffix(run.details.model)}`}</span></ContextItem>
           </ul>
           <RunStepper views={stepperFor(run.status, { ...runFacts(run), agentInactive })} holders={holders} />
         </header>

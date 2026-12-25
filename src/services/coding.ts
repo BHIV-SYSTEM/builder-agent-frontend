@@ -1,4 +1,5 @@
 import { apiRequest, ApiError, getApiBaseUrl } from './api';
+import { CREDITS_TEXT } from '../components/models/modelText';
 import type {
   CodingAssignment,
   CodingCapabilities,
@@ -146,10 +147,11 @@ export const AGENT_STOP_CODES = ['agent_suspended', 'agent_not_active', 'agent_v
 
 /**
  * Builder's own codes on a 5xx answer given before anything was recorded or sent: the provider
- * data-use gate (paid_tier_required, data_use_unclassified; their messages end "Nothing was sent.")
- * and the instruction layers (base_layer_over_cap, standards_layer_invalid). Definite answers.
+ * data-use gate (paid_tier_required, data_use_unclassified and, for Claude and OpenAI (WS16),
+ * data_use_not_attested; their texts end "Nothing was sent.") and the instruction layers
+ * (base_layer_over_cap, standards_layer_invalid). Definite answers.
  */
-export const NOTHING_SENT_CODES: readonly string[] = ['paid_tier_required', 'data_use_unclassified', 'base_layer_over_cap', 'standards_layer_invalid'];
+export const NOTHING_SENT_CODES: readonly string[] = ['paid_tier_required', 'data_use_unclassified', 'data_use_not_attested', 'base_layer_over_cap', 'standards_layer_invalid'];
 
 /**
  * A definite server answer: a 4xx, or a 5xx carrying one of NOTHING_SENT_CODES. The saved request
@@ -175,6 +177,31 @@ const reasons: Record<string, string> = {
   timeout: 'Provider request timed out',
   network: 'Provider could not be reached',
   request_failed: 'Provider request failed',
+  // WS16 (Claude and OpenAI through the model seam). Every provider_refused shows "refusal": an
+  // explicit refusal, OpenAI's content filter or a 403 policy answer. A credits failure's reason
+  // names the provider's answer (billing, credit_balance, spend_limit, usage_limit,
+  // insufficient_quota); its text is always the one fixed text, and Builder never switches profiles.
+  credits_exhausted: CREDITS_TEXT,
+  billing: CREDITS_TEXT,
+  credit_balance: CREDITS_TEXT,
+  spend_limit: CREDITS_TEXT,
+  usage_limit: CREDITS_TEXT,
+  insufficient_quota: CREDITS_TEXT,
+  refusal: 'The model declined the request',
+  provider_auth_failed: 'Provider rejected the profile key',
+  provider_permission_denied: 'Provider refused the key for this model or workspace',
+  provider_model_unavailable: 'Provider did not find the model',
+  provider_workspace_required: 'The key needs a workspace setting',
+  provider_rate_limited: 'Provider rate limit reached',
+  provider_rejected_request: 'Provider rejected the request',
+  provider_fallback_not_permitted: 'The model does not accept the configured fallback models',
+  provider_not_configured: 'Profile key not configured',
+  provider_key_invalid: 'Profile key is malformed',
+  provider_environment_conflict: 'A server environment variable blocks Claude requests',
+  overloaded: 'Provider overloaded',
+  http_5xx: 'Provider server error',
+  failed: 'Provider reported the request as failed',
+  http_error: 'Provider answered with an unexpected HTTP status',
 };
 
 /** Readable lines from bounded failure metadata. Values are already allow-listed by the API. */

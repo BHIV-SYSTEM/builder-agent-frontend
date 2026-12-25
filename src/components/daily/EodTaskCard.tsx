@@ -17,6 +17,7 @@ import { dailyApi } from '../../services/daily';
 import { niyantranApi, PROGRESS_MAX, PROGRESS_MIN, PROGRESS_TEXT_MAX, progressProblems, progressRequest } from '../../services/niyantran';
 import { absoluteTime } from '../../services/notifications';
 import { buildFillCode } from './fillHelper';
+import { CREDITS_TEXT, modelCallSummary } from '../models/modelText';
 import type { DailyTaskView, EodState, EodTaskDraft } from '../../types/daily';
 import type { NiyantranActionResult, NiyantranProgressDraft, NiyantranProgressRequest } from '../../types/niyantran';
 
@@ -125,11 +126,17 @@ export const shownEodState = (server: EodState, postedHere: boolean): EodState =
 export function textSourceText(source: string | null | undefined, reason: string | null | undefined): string {
   if (source === 'model')
     return 'Drafted by the model and checked against Builder’s evidence (AI-drafted text): read and edit it before posting.';
+  // WS16: the profile's credits are used up; the fixed text is shown whole.
+  if (reason === 'credits_exhausted') return `Template text. ${CREDITS_TEXT}`;
   const why: Record<string, string> = {
     paid_tier_required: 'paid tier not confirmed',
-    ai_provider_not_gemini: 'the server’s AI provider is not Gemini',
+    // The legacy code the server keeps for AI_PROVIDER=none (gemini, anthropic and openai all draft).
+    ai_provider_not_gemini: 'the server has no AI provider set',
+    data_use_not_attested: 'data use is not confirmed for the server’s model provider',
     external_context_denied: 'Niyantran text may not be sent to the model',
     model_failed: 'the model draft did not pass Builder’s checks',
+    // D-W76 (the backend's D-W67): a Claude or OpenAI build found the account's shared AI lease held.
+    generation_busy: 'another AI request of this account was running',
   };
   return reason && why[reason] ? `Template text (${why[reason]}).` : 'Template text.';
 }
@@ -236,6 +243,8 @@ export function EodTaskCard({ task, eodState, actorId, workDay, webUrl, fillHelp
       }),
     );
   const titleId = `${idPrefix}-title`;
+  // WS16: a Claude or OpenAI model draft names its provider, key label and model.
+  const draftedBy = modelCallSummary(task.generation?.model_call);
   return (
     <section aria-labelledby={titleId} data-eod-task={task.task_id} className="space-y-4 rounded-lg border border-surface-800 bg-surface-900 p-4 sm:p-5">
       <div className="space-y-1">
@@ -250,6 +259,7 @@ export function EodTaskCard({ task, eodState, actorId, workDay, webUrl, fillHelp
           )}
           <span data-testid="eod-state">{EOD_STATE_TEXT[shownState] ?? shownState}</span>
         </p>
+        {draftedBy && <p className="break-words text-sm text-surface-300">{`Drafted by ${draftedBy}`}</p>}
       </div>
 
       <dl className="grid gap-x-6 gap-y-2 text-sm sm:grid-cols-2">

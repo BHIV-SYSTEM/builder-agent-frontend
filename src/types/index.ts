@@ -1,4 +1,5 @@
 // TypeScript Interfaces & Types for BHIV Builder Agent Platform
+import type { ModelCallRecord } from './models';
 
 export interface HealthData {
   status: string;
@@ -10,6 +11,11 @@ export interface HealthData {
   require_human_approval: boolean;
   execution_enabled?: boolean;
   provider_configured?: boolean;
+  /**
+   * WS16: each model key setting by name, true when it has a value on the server (never verified,
+   * never a value); null when the server does not report them (HEALTH_REPORTS_MODEL_KEYS off).
+   */
+  model_keys_configured?: Record<string, boolean> | null;
 }
 
 export interface User {
@@ -124,6 +130,8 @@ export interface GenerationJobItem {
   lease_expires_at?: string | null;
   decided_by?: string | null;
   decided_at?: string | null;
+  /** WS16: the model-call/1 record of a Claude or OpenAI proposal; null for Gemini and the doubles. */
+  model_call?: ModelCallRecord | null;
 }
 
 export interface ExecutionJobItem {

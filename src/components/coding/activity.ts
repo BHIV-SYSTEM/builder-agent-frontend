@@ -1,5 +1,6 @@
 import { describeFailure } from '../../services/coding';
-import type { CodingIntegrity, CodingIntegrityFlag, CodingRun } from '../../types/coding';
+import type { CodingIntegrity, CodingIntegrityFlag, CodingPlanningAttempt, CodingRun } from '../../types/coding';
+import { KEY_LABEL_NAMES, keyLabelName, modelCallSummary } from '../models/modelText';
 
 export type Tone = 'neutral' | 'success' | 'warning' | 'error';
 export interface TimelineItem { key: string; at: string; title: string; detail: string[]; tone: Tone; kind: 'event' | 'model' }
@@ -39,6 +40,32 @@ const time = (value: string) => {
   return Number.isNaN(parsed) ? Number.MAX_SAFE_INTEGER : parsed;
 };
 
+/**
+ * One planning attempt's facts, in order: its tokens, the model the provider reported and, for a
+ * Claude or OpenAI call (WS16), the record's summary ("Claude (Anthropic) · Plan credits · …"), which
+ * itself says when a fallback model answered (D-W77, so the line does not say it twice). An attempt
+ * without a record keeps the facts it had before.
+ */
+export function attemptFacts(item: CodingPlanningAttempt): string[] {
+  const facts: string[] = [];
+  if (item.tokens_used !== undefined) facts.push(`${item.tokens_used} tokens`);
+  if (item.resolved_model) facts.push(`model ${item.resolved_model}`);
+  const summary = modelCallSummary(item.model_call);
+  if (summary !== null) facts.push(summary);
+  return facts;
+}
+
+/**
+ * " · Plan credits" after "declared" for a run whose pinned profile has a key label (WS16); '' without
+ * one. D-W57: a Claude or OpenAI profile without a label uses the standard key (contracts.py lets an
+ * OpenAI profile leave it unset), as profileOptionText says.
+ */
+export function modelContextSuffix(model: { provider?: string | null; key_label?: string | null }): string {
+  const seam = model.provider === 'anthropic' || model.provider === 'openai';
+  const label = keyLabelName(model.key_label) ?? (seam ? KEY_LABEL_NAMES.standard : null);
+  return label !== null ? ` · ${label}` : '';
+}
+
 /** Run events and model calls merged in time order. Values are text only. */
 export function timelineItems(run: CodingRun): TimelineItem[] {
   const details = run.details;
@@ -52,10 +79,7 @@ export function timelineItems(run: CodingRun): TimelineItem[] {
   });
   const calls = (details.planning_attempts || []).map<TimelineItem>((item, index) => {
     const proposed = item.outcome === 'plan_proposed';
-    const extra = [
-      item.tokens_used !== undefined ? `${item.tokens_used} tokens` : '',
-      item.resolved_model ? `model ${item.resolved_model}` : '',
-    ].filter(Boolean);
+    const extra = attemptFacts(item);
     return {
       key: `model:${item.at}:${index}`,
       at: item.at,

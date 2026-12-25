@@ -1,5 +1,6 @@
 // Read-only views of the agent runtime's fixed layers and the provider data-use gate
 // (backend app/api/routes/agent_sessions.py, mounted at /api/v1/agent). Builders only.
+import type { DataUseProvider } from './models';
 
 /**
  * GET /agent/base-layer: the Builder base rules (L0). Code puts them first, byte for byte, in
@@ -22,7 +23,7 @@ export interface BaseLayer {
  * attestation, Gemini receives only synthetic repositories and test-harness data.
  */
 export interface DataUseView {
-  /** The server's AI provider setting ("gemini" or "none"). */
+  /** The server's AI provider setting (gemini, anthropic, openai or none). */
   provider: string;
   paid_tier_attested: boolean;
   /** The operator's attestation text (it may name a billing project); null when not attested. */
@@ -39,4 +40,9 @@ export interface DataUseView {
    */
   synthetic_data_classes?: string[];
   notice: string;
+  /**
+   * Newer servers (WS16): each gated provider's own data-use attestation (Gemini, Claude, OpenAI, in
+   * that order); absent on older servers. The Gemini fields above stay the Gemini entry's source.
+   */
+  providers?: DataUseProvider[];
 }

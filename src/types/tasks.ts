@@ -1,3 +1,5 @@
+import type { ModelCallRecord } from './models';
+
 export const PLAN_SECTIONS = {
   task_understanding: 'Task Understanding',
   module_context: 'Module Context',
@@ -155,6 +157,8 @@ export interface GuidanceAttempt {
   duration_ms: number | null;
   created_at: string;
   completed_at: string | null;
+  /** WS16: the model-call/1 record of a Claude or OpenAI guidance call; null for Gemini and the doubles. */
+  model_call?: ModelCallRecord | null;
 }
 export type RecordKind =
   'learning' | 'ai_experiment' | 'test_case' | 'defect' | 'submission' | 'mentor_comment';
