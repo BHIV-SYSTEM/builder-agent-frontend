@@ -48,3 +48,13 @@ it('allows task text only with the paid-tier attestation or an operator syntheti
   // An older server without the field is treated as nothing marked synthetic.
   expect(taskTextAllowed(view({ synthetic_data_classes: undefined }), null)).toBe(false);
 });
+
+it('copies a Niyantran task under the paid tier only with the niyantran_text consent or its synthetic mark (D-W73)', () => {
+  // Niyantran text is a consent class: the paid tier alone does not allow it (the server would withhold it).
+  expect(taskTextAllowed(view({ paid_tier_attested: true }), 'niyantran:6b19')).toBe(false);
+  expect(taskTextAllowed(view({ paid_tier_attested: true, external_data_classes: ['niyantran_text'] }), 'niyantran:6b19')).toBe(true);
+  expect(taskTextAllowed(view({ paid_tier_attested: true, synthetic_data_classes: ['niyantran_text'] }), 'niyantran:6b19')).toBe(true);
+  // Another consent class is not Niyantran's, and a task that did not come from Niyantran needs none.
+  expect(taskTextAllowed(view({ paid_tier_attested: true, external_data_classes: ['documents'] }), 'niyantran:6b19')).toBe(false);
+  expect(taskTextAllowed(view({ paid_tier_attested: true }), 'PMC-17')).toBe(true);
+});

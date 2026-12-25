@@ -6,6 +6,7 @@ import { FIELD_CLASS, FIELD_HINT_CLASS, FIELD_LABEL_CLASS } from '../components/
 import { ConnectedAccountsCard } from '../components/niyantran/ConnectedAccounts';
 import { DAILY_CARD_TITLE, DailyPreferencesCard } from '../components/daily/DailyPreferencesCard';
 import { ModelDataUseCard } from '../components/settings/ModelDataUseCard';
+import { ModelProvidersCard } from '../components/settings/ModelProvidersCard';
 import { useHealth } from '../hooks/useHealth';
 import { useTheme, type Theme } from '../context/ThemeContext';
 import { ApiError, fetchReadiness, getApiBaseUrl, setApiBaseUrl } from '../services/api';
@@ -416,8 +417,12 @@ export const SettingsPage: React.FC = () => {
             </Setting>
           </dl>
         </Card>
-        {/* The provider data-use gate: what may reach Google Gemini without the paid-tier confirmation. */}
-        <Card title="Model data use" subtitle="What the operator allows Builder to send to Google Gemini.">
+        {/* WS16: the model keys by name and label (configured, never verified), their source and live checks. */}
+        <Card title="Model providers" subtitle="Which model keys the server has, by name and label. Keys are never shown.">
+          <ModelProvidersCard />
+        </Card>
+        {/* The provider data-use gate: what may reach each gated model provider without its confirmation. */}
+        <Card title="Model data use" subtitle="What the operator allows Builder to send to each model provider.">
           <ModelDataUseCard />
         </Card>
         <Card title="Builder Workspace approval" subtitle="Proposals here are approved as text and never run.">

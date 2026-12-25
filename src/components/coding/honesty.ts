@@ -226,7 +226,13 @@ const NOT_REPOSITORY_CLASSES = new Set(['task_text', 'niyantran_text', 'document
 const WITHHELD_REASON_TEXT: Record<string, string> = {
   paid_tier_required: 'the paid tier is not confirmed',
   external_context_denied: 'the operator has not consented to send them to Gemini',
+  data_use_not_attested: 'the operator has not confirmed data use for this provider',
 };
+
+/** WS16: the provider word of the data-use texts; another provider keeps its raw name. */
+const PROVIDER_WORDS: Record<string, string> = { gemini: 'Gemini', anthropic: 'Claude', openai: 'OpenAI' };
+/** WS16: Claude and OpenAI have their own data-use confirmation (backend data_use_attested). */
+const OWN_CONFIRMATION_PROVIDERS: ReadonlySet<string> = new Set(['anthropic', 'openai']);
 
 const namesOf = (value: unknown): string[] =>
   Array.isArray(value) ? value.filter((name): name is string => typeof name === 'string' && !!name) : [];
@@ -242,21 +248,37 @@ export function dataUseText(use?: ModelDataUse | null): string | null {
   const classes = namesOf(use.classes);
   const statedSynthetic = namesOf(use.synthetic_data_classes);
   const withheld = namesOf(use.withheld_classes);
-  const provider = use.provider === 'gemini' ? 'Gemini' : String(use.provider || 'the provider');
+  const provider =
+    typeof use.provider === 'string' && Object.prototype.hasOwnProperty.call(PROVIDER_WORDS, use.provider)
+      ? PROVIDER_WORDS[use.provider]
+      : String(use.provider || 'the provider');
+  // A Claude or OpenAI record: its own data-use confirmation, not Gemini's paid tier.
+  const own = typeof use.provider === 'string' && OWN_CONFIRMATION_PROVIDERS.has(use.provider);
   const repository = use.synthetic_repository ? ` ${use.synthetic_repository}` : '';
   const parts: string[] = [];
   switch (use.basis) {
     case 'synthetic_repository':
-      parts.push(`Sent to ${provider} without the paid-tier confirmation: the operator marked the repository${repository} synthetic.`);
+      parts.push(
+        own
+          ? `Sent to ${provider} without the data-use confirmation: the operator marked the repository${repository} synthetic.`
+          : `Sent to ${provider} without the paid-tier confirmation: the operator marked the repository${repository} synthetic.`,
+      );
       break;
     case 'synthetic_data':
-      parts.push(`Sent to ${provider} without the paid-tier confirmation: the operator stated this data is synthetic test material.`);
+      parts.push(
+        own
+          ? `Sent to ${provider} without the data-use confirmation: the operator stated this data is synthetic test material.`
+          : `Sent to ${provider} without the paid-tier confirmation: the operator stated this data is synthetic test material.`,
+      );
       break;
     case 'synthetic_test_harness':
       parts.push('Synthetic test harness (test environment only).');
       break;
     case 'paid_tier_attested':
       parts.push(`Sent to ${provider} under the operator’s paid-tier confirmation.`);
+      break;
+    case 'data_use_attested':
+      parts.push(`Sent to ${provider} under the operator’s data-use confirmation.`);
       break;
     case 'provider_not_gated':
       parts.push(`Provider ${use.provider} is not covered by the Gemini data-use gate (its own per-repository rule applies).`);
@@ -276,7 +298,12 @@ export function dataUseText(use?: ModelDataUse | null): string | null {
     if (beyond.length) parts.push(`The repository mark also covered the ${wordList(beyond)} in this request.`);
   }
   if (withheld.length) {
-    const why = use.withheld_reason ? WITHHELD_REASON_TEXT[use.withheld_reason] ?? humanize(use.withheld_reason) : '';
+    // A Claude or OpenAI record names its own provider when consent is missing (B-7); Gemini's text stays.
+    const why = !use.withheld_reason
+      ? ''
+      : own && use.withheld_reason === 'external_context_denied'
+        ? `the operator has not consented to send them to ${provider}`
+        : WITHHELD_REASON_TEXT[use.withheld_reason] ?? humanize(use.withheld_reason);
     parts.push(`Left out of this request: the ${wordList(withheld.map(dataClassText))}${why ? `, because ${why}` : ''}.`);
   }
   return parts.join(' ');

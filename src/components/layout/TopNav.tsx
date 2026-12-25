@@ -33,6 +33,8 @@ export const AI_TONE: Record<AiState, string> = {
   none: 'text-amber-300',
   gemini: 'text-surface-100',
   configured: 'text-surface-100',
+  anthropic: 'text-surface-100',
+  openai: 'text-surface-100',
 };
 export const APPROVAL_TONE: Record<ApprovalState, string> = {
   loading: 'text-surface-400',

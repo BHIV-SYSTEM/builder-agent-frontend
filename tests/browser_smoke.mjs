@@ -18,6 +18,7 @@ import { runDailyWorkflow } from './daily_workflow.mjs';
 import { runDocumentsWorkflow } from './documents_workflow.mjs';
 import { runSpecWorkflow, SPEC_DOUBLES } from './spec_workflow.mjs';
 import { runTerminalWorkflow, TERMINAL_DOUBLES } from './terminal_workflow.mjs';
+import { runModelProvidersWorkflow, MODEL_DOUBLES } from './model_providers_workflow.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 // Prefer ../upstream-backend when it exists: a workspace can also hold an older sibling checkout
@@ -54,9 +55,14 @@ const specsOnly = process.argv.includes('--specs');
 if (specsOnly && (daily || schemaRecovery || documentsOnly)) throw new Error('Run --specs on its own.');
 // --terminal runs only registration and the sandbox terminal workflow (tests/terminal_workflow.mjs, WS14 v1):
 // the labelled offline terminal double, the reviewer's read access and a command stopped in place after
-// restarting the API with two switches toggled; the full suite runs it last.
+// restarting the API with two switches toggled; the full suite runs it just before the model providers workflow.
 const terminalOnly = process.argv.includes('--terminal');
 if (terminalOnly && (daily || schemaRecovery || documentsOnly || specsOnly)) throw new Error('Run --terminal on its own.');
+// --models runs only registration and the model providers workflow (tests/model_providers_workflow.mjs, WS16):
+// the Settings "Model providers" card, the intake's profiles and one Claude-planned and one OpenAI-planned run of
+// the labelled coding model double, approved in the browser and never executed; the full suite runs it last.
+const modelsOnly = process.argv.includes('--models');
+if (modelsOnly && (daily || schemaRecovery || documentsOnly || specsOnly || terminalOnly)) throw new Error('Run --models on its own.');
 const evidenceDir = process.env.BHIV_EVIDENCE_DIR
   ? path.resolve(process.env.BHIV_EVIDENCE_DIR)
   : path.join(root, 'review_packets/evidence');
@@ -150,9 +156,21 @@ try {
     TERMINAL_REVIEWER_CAN_READ: 'false',
     TERMINAL_END_SESSION_ON_TIMEOUT: 'true',
     TERMINAL_SNAPSHOT_BEFORE_APPROVAL: 'true',
+    // The coding model-call cap at its default (D-W81): it is one counter for the whole run, and every
+    // call in these suites goes to the offline double, so a low cap in the backend's own .env must not
+    // fail the last workflows.
+    CODING_MODEL_CALL_BUDGET: '50',
     ...(daily ? { BHIV_BROWSER_FAKE_NIYANTRAN: '1' } : {}),
     GROQ_API_KEY: '',
     OPENROUTER_API_KEY: '',
+    // WS16 (A-21): the Claude and OpenAI keys and attestations at their defaults. The fixture API reads the model keys
+    // environment first (tests/browser_server.py), so the backend's own .env cannot set them; the coding fixture then
+    // sets its placeholder keys in-process (never a real key).
+    CLAUDE_PLAN_CREDITS_API_KEY: '',
+    CLAUDE_STANDARD_API_KEY: '',
+    OPENAI_STANDARD_API_KEY: '',
+    CLAUDE_DATA_USE_ATTESTED: 'false',
+    OPENAI_DATA_USE_ATTESTED: 'false',
   };
   const startApi = (legacySchema = false, extraEnv = {}) => {
     serverOutput = '';
@@ -311,6 +329,8 @@ try {
     await runSpecWorkflow({ page, click, waitText, textVisible, until, uiBase, apiBase, evidenceDir, results });
   } else if (terminalOnly) {
     await runTerminalWorkflow({ page, click, waitText, textVisible, until, uiBase, apiBase, evidenceDir, results, restartApi });
+  } else if (modelsOnly) {
+    await runModelProvidersWorkflow({ page, click, waitText, textVisible, until, uiBase, apiBase, evidenceDir, results });
   } else {
     await page.goto(uiBase + '/#/settings');
     await waitText('Database ready');
@@ -597,10 +617,13 @@ try {
     // WS15 step A: its own synthetic task and story run as the coding fixture owner. Template drafts and
     // the labelled coding model double only; the documents mode the API was left in is not used.
     await runSpecWorkflow({ page, click, waitText, textVisible, until, uiBase, apiBase, evidenceDir, results });
-    // WS14 sandbox terminal: runs last, because it restarts the API with two switches toggled
+    // WS14 sandbox terminal: runs after the spec workflow, because it restarts the API with two switches toggled
     // (TERMINAL_REVIEWER_CAN_READ=true, TERMINAL_END_SESSION_ON_TIMEOUT=false). The labelled offline
     // terminal double only; no container.
     await runTerminalWorkflow({ page, click, waitText, textVisible, until, uiBase, apiBase, evidenceDir, results, restartApi });
+    // WS16 model providers: runs last; its runs are planned by the labelled coding model double and approved in the browser,
+    // never executed. It needs neither terminal switch the API was restarted with.
+    await runModelProvidersWorkflow({ page, click, waitText, textVisible, until, uiBase, apiBase, evidenceDir, results });
   }
   assert.deepEqual(errors, []);
   results.push('no browser page errors');
@@ -615,7 +638,9 @@ try {
             ? 'browser-results-specs.json'
             : terminalOnly
               ? 'browser-results-terminal.json'
-              : 'browser-results.json',
+              : modelsOnly
+                ? 'browser-results-models.json'
+                : 'browser-results.json',
     ),
     JSON.stringify(
       {
@@ -629,7 +654,9 @@ try {
               ? 'registration and the spec workflow only (--specs)'
               : terminalOnly
                 ? 'registration and the terminal workflow only (--terminal)'
-                : 'full suite',
+                : modelsOnly
+                  ? 'registration and the model providers workflow only (--models)'
+                  : 'full suite',
         checks: results,
         provider: 'deterministic offline test double',
         niyantran: daily ? 'in-process FakeNiyantran test double (synthetic accounts and tasks, no network)' : 'off',
@@ -639,12 +666,15 @@ try {
             ? 'not exercised: the story run is planned by the labelled coding model double (offline-browser-model-double) and never approved or executed'
             : terminalOnly
               ? 'not exercised: the run is planned by the labelled coding model double (offline-browser-model-double) and approved through the API, never executed'
-              : 'explicit offline test double; no real container execution',
-        spec_tools: daily || documentsOnly || terminalOnly ? 'not exercised' : SPEC_DOUBLES,
-        document_tools: daily || specsOnly || terminalOnly
+              : modelsOnly
+                ? 'not exercised: the runs are planned by the labelled coding model double (offline-browser-model-double) and approved in the browser, never executed'
+                : 'explicit offline test double; no real container execution',
+        spec_tools: daily || documentsOnly || terminalOnly || modelsOnly ? 'not exercised' : SPEC_DOUBLES,
+        document_tools: daily || specsOnly || terminalOnly || modelsOnly
           ? 'not exercised'
           : 'WS7 steps 1a and 1b: Brief as DOCX and Packet as HTML built by the API process; uploads to a disposable blob store; document jobs by the backend\'s labelled offline test double (BHIV_BROWSER_DOCUMENTS=double), then the API restarted with BHIV_BROWSER_DOCUMENTS=double_slow (the same double, each job waiting about 4 s, for Cancel and typing during an import), then with BHIV_BROWSER_DOCUMENTS=unavailable (a runner whose docker executable does not exist); no document container ran',
-        terminal_tools: daily || documentsOnly || specsOnly ? 'not exercised' : TERMINAL_DOUBLES,
+        terminal_tools: daily || documentsOnly || specsOnly || modelsOnly ? 'not exercised' : TERMINAL_DOUBLES,
+        model_doubles: daily || documentsOnly || specsOnly || terminalOnly ? 'not exercised' : MODEL_DOUBLES,
         transport: 'real HTTP',
         database: schemaRecovery
           ? 'temporary legacy SQLite upgraded with a verified backup'
@@ -691,7 +721,9 @@ try {
   }
   if (!path.resolve(temporary).startsWith(path.resolve(cacheRoot) + path.sep))
     throw new Error('Unsafe temporary path');
-  await fs.rm(temporary, { recursive: true, force: true });
+  // D-W83: on Windows the API process can hold test.db for a moment after it exits (EBUSY);
+  // Node's rm retries such errors, as the coding and artifact folders below do.
+  await fs.rm(temporary, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   if (!path.basename(codingTemporary).startsWith('bhiv-coding-browser-') ||
       !path.resolve(codingTemporary).startsWith(path.resolve(os.tmpdir()) + path.sep))
     throw new Error('Unsafe coding temporary path');

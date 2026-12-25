@@ -34,6 +34,7 @@ import { MarkDoneDialog } from '../components/tasks/MarkDoneDialog';
 import { TaskFields, inputClass, labelClass, moduleFacts } from '../components/tasks/TaskFields';
 import { TaskRecords, recordDefinitions } from '../components/tasks/TaskRecords';
 import { dayText, sentenceCase, shortName, whenText } from '../components/tasks/format';
+import { modelCallSummary } from '../components/models/modelText';
 import { ApiError, projectsApi } from '../services/api';
 import { codingStatus } from '../services/coding';
 import { isNiyantranRef } from '../services/niyantran';
@@ -1261,6 +1262,15 @@ const ATTEMPT_WORDS: Record<string, string> = {
   stale: 'Expired',
 };
 
+/**
+ * The provider and model of a guidance attempt: a Claude or OpenAI call's record (WS16) as
+ * "Claude (Anthropic) · Plan credits · claude-opus-5-5"; otherwise "gemini / gemini-2.5-flash", with
+ * `missing` in place of an unrecorded model, as before.
+ */
+export function guidanceModelText(attempt: Pick<GuidanceAttempt, 'provider' | 'model' | 'model_call'>, missing: string): string {
+  return modelCallSummary(attempt.model_call) ?? `${attempt.provider} / ${attempt.model || missing}`;
+}
+
 // ------------------------------------------------------------------ the page
 
 export function TaskDetailPage() {
@@ -2285,7 +2295,7 @@ export function TaskWorkspace({ id, seed }: { id: string; seed?: TaskWorkspaceSe
                       {ATTEMPT_WORDS[attempts[0].status] ?? sentenceCase(attempts[0].status)}
                     </Fact>
                     <Fact label="Provider and model">
-                      {attempts[0].provider} / {attempts[0].model || 'not configured'}
+                      {guidanceModelText(attempts[0], 'not configured')}
                     </Fact>
                     <Fact label="Schema and template">
                       {attempts[0].schema_version}, {attempts[0].template_version}
@@ -2669,8 +2679,7 @@ export function TaskWorkspace({ id, seed }: { id: string; seed?: TaskWorkspaceSe
                       {attempts.map((a) => (
                         <li key={a.id} className="space-y-1 py-3">
                           <p className="break-words text-base text-surface-100">
-                            {ATTEMPT_WORDS[a.status] ?? sentenceCase(a.status)}: {a.provider} /{' '}
-                            {a.model || 'no model'}
+                            {`${ATTEMPT_WORDS[a.status] ?? sentenceCase(a.status)}: ${guidanceModelText(a, 'no model')}`}
                           </p>
                           <p className="text-sm text-surface-400">
                             {whenText(a.created_at)}

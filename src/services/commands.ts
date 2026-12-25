@@ -22,7 +22,15 @@ const BASE = '/agent/commands';
 const enc = encodeURIComponent;
 /** /start may read the linked Niyantran aim once (server side), like the other Niyantran reads. */
 const INVOKE_TIMEOUT_MS = 45000;
+/**
+ * D-W76: /stop builds the end-of-day drafts (one model call per work-log task, each up to 120 s on
+ * Claude or OpenAI), so it gets the end-of-day drafts' 5-minute window. Its Idempotency-Key makes a
+ * retry after a lost answer safe.
+ */
+const STOP_INVOKE_TIMEOUT_MS = 300000;
 const LIST_TIMEOUT_MS = 20000;
+/** The browser's deadline for one invocation of a command (D-W76). */
+export const invokeTimeoutMs = (command: string) => (command === 'stop' ? STOP_INVOKE_TIMEOUT_MS : INVOKE_TIMEOUT_MS);
 
 export const GLOBAL_CONTEXT: CommandContextRef = { kind: 'global', id: null };
 const KINDS: CommandContextKind[] = ['global', 'task', 'run', 'project', 'session'];
@@ -229,7 +237,7 @@ export const commandsApi = {
         method: 'POST',
         body: JSON.stringify(request),
         headers: { 'Idempotency-Key': key ?? ticket!.key },
-        timeoutMs: INVOKE_TIMEOUT_MS,
+        timeoutMs: invokeTimeoutMs(request.command),
         externalAuth: true,
       });
       if (ticket) dropTicket(scope, ticket.key);

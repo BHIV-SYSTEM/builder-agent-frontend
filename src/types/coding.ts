@@ -1,3 +1,5 @@
+import type { LiveCheckStatus, ModelCallRecord } from './models';
+
 /** Every run status the backend writes (app/coding/service.py). */
 export const CODING_RUN_STATUSES = [
   'inspected',
@@ -71,9 +73,13 @@ export interface ModelDataUse {
   provider: string;
   /** Exactly the data classes the request carried. */
   classes: string[];
-  basis: 'synthetic_repository' | 'synthetic_data' | 'synthetic_test_harness' | 'paid_tier_attested' | 'provider_not_gated';
+  /** `data_use_attested`: a Claude or OpenAI call under that provider's own data-use confirmation (WS16). */
+  basis: 'synthetic_repository' | 'synthetic_data' | 'synthetic_test_harness' | 'paid_tier_attested' | 'data_use_attested' | 'provider_not_gated';
   synthetic_repository: string | null;
-  paid_tier_attested: boolean;
+  /** Gemini and the providers outside the gate; a Claude or OpenAI record sends data_use_attested instead. */
+  paid_tier_attested?: boolean;
+  /** WS16: a Claude or OpenAI record's own data-use flag (CLAUDE_DATA_USE_ATTESTED, OPENAI_DATA_USE_ATTESTED). */
+  data_use_attested?: boolean;
   consented_classes: string[];
   /** Newer servers: classes sent because the operator stated they are synthetic on this server (MODEL_SYNTHETIC_DATA_CLASSES). */
   synthetic_data_classes?: string[];
@@ -118,6 +124,23 @@ export interface CodingModelProfile {
   configured: boolean;
   /** Only reported for the UniGuru provider; false until owner evidence exists. */
   native_inference_verified?: boolean | null;
+  /**
+   * WS16 (absent on older servers): every entry names its provider, its key setting (never a value),
+   * its limits and its operator-run live-check status ("passed" only for the same key label and model).
+   */
+  provider_name?: string;
+  key_setting?: string;
+  live_check?: LiveCheckStatus;
+  max_output_tokens?: number;
+  timeout_seconds?: number;
+  /** Claude and OpenAI entries only: the key label and the effort and fallbacks a plan is sent with. */
+  key_label?: string | null;
+  key_label_name?: string | null;
+  /** The manifest's own effort and fallbacks, present only when the manifest sets them. */
+  effort?: string | null;
+  effort_effective?: string | null;
+  refusal_fallbacks?: string[] | null;
+  refusal_fallbacks_effective?: string[];
 }
 /** An ACTIVE Builder Studio agent version (local stand-in, not Registry approved). */
 export interface CodingAgentVersion {
@@ -290,6 +313,8 @@ export interface CodingPlanningAttempt {
   details?: CodingFailureDetails;
   tokens_used?: number;
   resolved_model?: string;
+  /** WS16: the model-call/1 record of a Claude or OpenAI planning call; absent for Gemini and older servers. */
+  model_call?: ModelCallRecord;
 }
 /** One integrity flag; older/newer servers may send a bare code or an object. */
 export type CodingIntegrityFlag =
@@ -375,6 +400,8 @@ export interface CodingRun extends Omit<CodingRunSummary, 'task_ref' | 'reposito
     agent: CodingAgentIdentity;
     model: CodingModelProfile;
     resolved_model?: string | null;
+    /** WS16: the model-call/1 record of the run's Claude or OpenAI plan; absent or null for Gemini and older servers. */
+    model_call?: ModelCallRecord | null;
     model_attempts: number;
     tokens_used: number | null;
     cost: number | null;

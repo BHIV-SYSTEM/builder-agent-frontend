@@ -8,6 +8,7 @@ import { errorText } from '../../services/coding';
 import { getSpecForTask, prefill as storyPrefill } from '../../services/specs';
 import { tasksApi } from '../../services/tasks';
 import { agentRuntimeApi } from '../../services/agentRuntime';
+import { KEY_LABEL_NAMES, keyLabelName, liveCheckText, profileOptionText } from '../models/modelText';
 import type { DataUseView } from '../../types/agentRuntime';
 import type { CodingAssignment, CodingCapabilities, CodingModelProfile } from '../../types/coding';
 import type { StoryPrefill } from '../../types/specs';
@@ -31,27 +32,134 @@ type Prefill =
 
 const taskPath = (id: string) => `/tasks/${encodeURIComponent(id)}`;
 
-/** "gemini / gemini-2.5-flash, version 2.5 (not configured)": a model profile option in plain words. */
-function modelOptionText(model: CodingModelProfile): string {
-  const caveats = [!model.configured && 'not configured', model.native_inference_verified === false && 'native inference not verified'].filter(Boolean);
-  return `${model.provider} / ${model.model}, version ${model.version}${caveats.length ? ` (${caveats.join('; ')})` : ''}`;
-}
 const readOnlyFieldClass = `${fieldClass.replace('bg-surface-950', 'bg-surface-900').replace('text-white', 'text-surface-300')} cursor-not-allowed`;
 
 /** Shown when the prefill left out the task text (decision 9a: the Gemini key's tier is not confirmed). */
 export const TASK_TEXT_WITHHELD_NOTE = 'Only the task title was filled in. The approved plan, description and non-goals were not copied, because the operator has not confirmed a paid Gemini tier (decision 9a), so task text is not sent to the model. Type what the model needs, or ask the operator to confirm the tier.';
 
 /**
- * Whether the task's own text may be copied into the run; it is sent to the model as part of the
- * assignment. Allowed with the operator's paid-tier attestation, or when the operator marked task text
- * (and, for a Niyantran import, Niyantran text) as synthetic test material. Unknown: withheld.
+ * The same note on a newer server (WS16: its data-use view lists every gated provider), when the
+ * operator has not confirmed data use for each provider of the profiles this form offers.
  */
-export function taskTextAllowed(view: DataUseView | null, externalRef?: string | null): boolean {
-  if (!view) return false;
-  if (view.paid_tier_attested) return true;
+export const TASK_TEXT_WITHHELD_ALL_PROVIDERS_NOTE = 'Only the task title was filled in. The approved plan, description and non-goals were not copied, because the operator has not confirmed data use for every model provider on this server (decision 9a), so task text is not copied into a run. Type what the model needs, or ask the operator to confirm data use or mark task text as synthetic.';
+/**
+ * D-W73: the same note when the providers that count are confirmed, but the task came from Niyantran
+ * and the operator neither consented to sending Niyantran text (niyantran_text in
+ * MODEL_EXTERNAL_DATA_CLASSES) nor marked it synthetic; the server's gate would leave it out.
+ */
+export const TASK_TEXT_NIYANTRAN_NOTE = 'Only the task title was filled in. The approved plan, description and non-goals were not copied, because this task came from Niyantran and the operator has not consented to sending Niyantran text to model providers (niyantran_text in MODEL_EXTERNAL_DATA_CLASSES; decision 9a), so task text is not copied into a run. Type what the model needs, or ask the operator to give that consent or mark Niyantran text as synthetic.';
+/** D-W78: the data-use view could not be read, so nothing is known about the operator's settings. */
+export const TASK_TEXT_UNREAD_NOTE = "Only the task title was filled in: Builder could not read the server's data-use settings, so task text was not copied (decision 9a). Reload to try again.";
+/** Why Create is disabled: the form holds copied task text, but the chosen profile's provider is not confirmed for it (decision 9a). */
+export const TASK_TEXT_PROVIDER_BLOCKED_TEXT = 'Task text is filled in, but the operator has not confirmed data use for the chosen profile’s provider (decision 9a). Choose another profile, or use a manual run instead.';
+
+/** The providers behind the data-use gate (WS16): Gemini (by its paid tier), Claude and OpenAI. */
+const GATED: readonly string[] = ['gemini', 'anthropic', 'openai'];
+
+/** The operator confirmed data use for this gated provider: its own entry, or Gemini's paid tier on a view without one. */
+function attested(view: DataUseView, provider: string): boolean {
+  const entry = (Array.isArray(view.providers) ? view.providers : []).find(item => item?.provider === provider);
+  if (entry) return entry.attested === true;
+  return provider === 'gemini' && view.paid_tier_attested === true;
+}
+
+/** The task was imported from Niyantran (its reference starts "niyantran:"), so its text is Niyantran text too. */
+const fromNiyantran = (externalRef?: string | null) =>
+  typeof externalRef === 'string' && externalRef.trim().toLowerCase().startsWith('niyantran:');
+
+/** The operator marked task text (and, for a Niyantran import, Niyantran text) as synthetic test material. */
+function syntheticAllows(view: DataUseView, externalRef?: string | null): boolean {
   const synthetic = view.synthetic_data_classes ?? [];
-  const fromNiyantran = typeof externalRef === 'string' && externalRef.trim().toLowerCase().startsWith('niyantran:');
-  return synthetic.includes('task_text') && (!fromNiyantran || synthetic.includes('niyantran_text'));
+  return synthetic.includes('task_text') && (!fromNiyantran(externalRef) || synthetic.includes('niyantran_text'));
+}
+
+/**
+ * D-W73: Niyantran text is a consent class (backend CONSENT_CLASSES), so under an attestation it still
+ * needs the operator's consent (niyantran_text in MODEL_EXTERNAL_DATA_CLASSES) or its synthetic mark,
+ * for every gated provider. Always true for a task that did not come from Niyantran.
+ */
+function niyantranAllowed(view: DataUseView, externalRef?: string | null): boolean {
+  if (!fromNiyantran(externalRef)) return true;
+  const listed = (value: unknown) => Array.isArray(value) && value.includes('niyantran_text');
+  return listed(view.external_data_classes) || listed(view.synthetic_data_classes);
+}
+
+/** What the task-text rule decided, and whether it was the per-provider rule of a newer server. */
+export interface TaskTextDecision {
+  allowed: boolean;
+  allProviders: boolean;
+  /**
+   * Set only when the text is withheld for a reason other than a provider's confirmation: `unknown`,
+   * the data-use view could not be read (D-W78); `niyantran_consent`, every provider that counts is
+   * confirmed, but a Niyantran task's text needs the operator's consent or synthetic mark (D-W73).
+   */
+  reason?: 'unknown' | 'niyantran_consent';
+}
+
+/**
+ * Whether the task's own text may be copied into the run; it is sent to the model as part of the
+ * assignment. Unknown (the view could not be read): withheld. An older server: allowed with the
+ * operator's paid-tier attestation or the synthetic mark, as before. A newer server (its view lists
+ * `providers`): the gated providers of `offered` (the providers of the configured profiles the form
+ * offers; without it, every listed provider) count, and the text may be copied when the synthetic mark
+ * allows it or the operator confirmed data use for each of them (decision 9a, architecture A-26.7).
+ * When none of them is gated, the rule of an older server applies. On both, a confirmation copies a
+ * Niyantran task's text only with the operator's niyantran_text consent or its synthetic mark (D-W73).
+ */
+export function taskTextDecision(view: DataUseView | null, externalRef?: string | null, offered?: readonly string[]): TaskTextDecision {
+  if (!view) return { allowed: false, allProviders: false, reason: 'unknown' };
+  const synthetic = syntheticAllows(view, externalRef);
+  const niyantran = niyantranAllowed(view, externalRef);
+  const decide = (confirmed: boolean, allProviders: boolean): TaskTextDecision =>
+    synthetic || (confirmed && niyantran) ? { allowed: true, allProviders }
+      : confirmed ? { allowed: false, allProviders, reason: 'niyantran_consent' }
+      : { allowed: false, allProviders };
+  if (!Array.isArray(view.providers)) return decide(Boolean(view.paid_tier_attested), false);
+  const candidates: readonly unknown[] = offered ?? view.providers.map(item => item?.provider);
+  const gated = GATED.filter(provider => candidates.includes(provider));
+  if (!gated.length) return decide(Boolean(view.paid_tier_attested), false);
+  return decide(gated.every(provider => attested(view, provider)), true);
+}
+
+/**
+ * The gated providers (Gemini, Claude, OpenAI, each once, in that order) of the configured profiles
+ * the intake offers: what taskTextDecision counts (A-26.7). No agent version is chosen when the
+ * prefill reads the task, so this is the widest offer (a version only narrows it); a profile whose
+ * key is not configured cannot be chosen, so it does not count.
+ */
+export function offeredProviders(capabilities: CodingCapabilities): string[] {
+  const configured = selectableModels(capabilities).filter(model => model.configured).map(model => model.provider);
+  return GATED.filter(provider => configured.includes(provider));
+}
+
+/** The note for task text the prefill left out (decision 9a), by what the rule decided. */
+export function taskTextWithheldNote({ allProviders, reason }: Pick<TaskTextDecision, 'allProviders' | 'reason'>): string {
+  if (reason === 'unknown') return TASK_TEXT_UNREAD_NOTE;
+  if (reason === 'niyantran_consent') return TASK_TEXT_NIYANTRAN_NOTE;
+  return allProviders ? TASK_TEXT_WITHHELD_ALL_PROVIDERS_NOTE : TASK_TEXT_WITHHELD_NOTE;
+}
+
+/** Whether the task's own text may be copied into the run (see taskTextDecision). */
+export function taskTextAllowed(view: DataUseView | null, externalRef?: string | null, offered?: readonly string[]): boolean {
+  return taskTextDecision(view, externalRef, offered).allowed;
+}
+
+/**
+ * Whether Create must stay disabled because copied task text would go to a provider the operator has
+ * not confirmed (decision 9a): the form holds the task's text, a newer server reports each provider's
+ * data use, the chosen profile's provider is gated, and neither the synthetic mark nor that
+ * provider's attestation (with, for a Niyantran task, the niyantran_text consent or mark; D-W73)
+ * allows it. The server checks again before anything is sent.
+ */
+export function taskTextProviderBlocked(
+  linked: Pick<Linked, 'taskTextWithheld' | 'externalRef'> | null,
+  dataUse: DataUseView | null,
+  profile?: Pick<CodingModelProfile, 'provider'> | null,
+): boolean {
+  if (!linked || linked.taskTextWithheld || !dataUse || !Array.isArray(dataUse.providers)) return false;
+  if (!profile || !GATED.includes(profile.provider)) return false;
+  return !syntheticAllows(dataUse, linked.externalRef)
+    && !(attested(dataUse, profile.provider) && niyantranAllowed(dataUse, linked.externalRef));
 }
 
 /** A story run (WS15 step A): what its prefill means. The packet goes to the model in place of the task plan. */
@@ -60,6 +168,12 @@ export const STORY_PREFILL_NOTE = 'The approved story filled in the assignment, 
 export const STORY_PREFILL_FILES_ONLY_NOTE = 'The approved story filled in its planned files only. The run sends the server’s copy of the story packet to the model instead of the task plan, and the server checks the story again before it plans, approves or runs.';
 /** Shown when the story's text was not copied (decision 9a); a story run sends the story to the model as its objective. */
 export const STORY_TEXT_WITHHELD_NOTE = 'The story’s text was not copied either, because it is task text (decision 9a). A story run sends the server’s copy of the story to the model as its objective, so with Gemini its plan is refused until the operator confirms a paid tier or marks task text as synthetic.';
+/** The same note on a newer server (WS16), whose data-use rule covers every gated provider. */
+export const STORY_TEXT_WITHHELD_ALL_PROVIDERS_NOTE = 'The story’s text was not copied either, because it is task text (decision 9a). A story run sends the server’s copy of the story to the model as its objective, so its plan is refused until the operator confirms data use for the chosen provider or marks task text as synthetic.';
+/** D-W73: the same note when only the operator's consent to Niyantran text (or its synthetic mark) is missing. */
+export const STORY_TEXT_WITHHELD_NIYANTRAN_NOTE = 'The story’s text was not copied either, because it is task text from a Niyantran task (decision 9a). A story run sends the server’s copy of the story to the model as its objective, so its plan is refused until the operator consents to sending Niyantran text or marks it as synthetic.';
+/** D-W78 (review SF-1): the story note when the data-use view could not be read; it names no provider. */
+export const STORY_TEXT_UNREAD_NOTE = "The story’s text was not copied either: Builder could not read the server's data-use settings (decision 9a). Reload to try again.";
 /** Shown when the task has no spec: a story comes from its task's spec. */
 export const NO_SPEC_TEXT = 'This task has no spec, so it has no stories to run.';
 export const STORY_BLOCKERS_ID = 'coding-story-blockers';
@@ -81,7 +195,7 @@ export async function loadStoryPrefill(taskId: string, storyKey: string): Promis
  * yet. Create stays disabled while any is listed. Nothing here is green: a story is a plan, not
  * verified work.
  */
-export function StoryRunNotice({ story, taskId, withheld = false }: { story: StoryLoad; taskId: string; withheld?: boolean }) {
+export function StoryRunNotice({ story, taskId, withheld = false, allProviders = false, reason }: { story: StoryLoad; taskId: string; withheld?: boolean; allProviders?: boolean; reason?: TaskTextDecision['reason'] }) {
   if (story.status === 'none') return null;
   if (story.status === 'loading') return <p role="status" className={hintClass}>{`Loading story ${story.key}…`}</p>;
   if (story.status === 'error') return <div role="alert" className={`space-y-2 rounded-lg border p-3 text-sm ${toneBox.error}`}>
@@ -92,7 +206,7 @@ export function StoryRunNotice({ story, taskId, withheld = false }: { story: Sto
   return <div data-testid="story-prefill" className="space-y-2 rounded-lg border border-surface-700 bg-surface-800/50 p-3 text-sm text-surface-200">
     <p className="break-words font-semibold text-white">{storyNote(value)}</p>
     <p className="text-surface-300">{withheld ? STORY_PREFILL_FILES_ONLY_NOTE : STORY_PREFILL_NOTE}</p>
-    {withheld && <p role="note" className="text-surface-300">{STORY_TEXT_WITHHELD_NOTE}</p>}
+    {withheld && <p role="note" className="text-surface-300">{reason === 'unknown' ? STORY_TEXT_UNREAD_NOTE : reason === 'niyantran_consent' ? STORY_TEXT_WITHHELD_NIYANTRAN_NOTE : allProviders ? STORY_TEXT_WITHHELD_ALL_PROVIDERS_NOTE : STORY_TEXT_WITHHELD_NOTE}</p>}
     {value.blockers.length > 0 && <div role="alert" className={`space-y-1 rounded-md border p-3 ${toneBox.warning}`}>
       <p className="font-medium">{`Story ${value.story_key} cannot start a run yet:`}</p>
       <ul id={STORY_BLOCKERS_ID} className="list-disc space-y-0.5 pl-5">
@@ -145,6 +259,14 @@ export interface IntakeSeed {
   linked?: Linked;
   story?: StoryLoad;
   repositoryId?: string;
+  /** The chosen server model profile. */
+  modelId?: string;
+  /** The data-use view the prefill read; null (the default) when none was read. */
+  dataUse?: DataUseView | null;
+  /** The prefill withheld task text under a newer server's per-provider rule (default false). */
+  allProviders?: boolean;
+  /** Why the prefill withheld task text, when no provider's confirmation was the reason (D-W73, D-W78). */
+  reason?: TaskTextDecision['reason'];
 }
 
 /**
@@ -173,7 +295,11 @@ function TaskIntakeForm({ capabilities, userId, busy, feedback, onSubmit, taskPa
   const [taskRef, setTaskRef] = useState(seedLinked?.taskRef ?? '');
   const [agentVersionId, setAgentVersionId] = useState('');
   const [repositoryId, setRepositoryId] = useState(seedRepository?.id ?? '');
-  const [modelId, setModelId] = useState('');
+  const [modelId, setModelId] = useState(initial?.modelId ?? '');
+  /** The data-use view the prefill read, and whether its per-provider rule (WS16) withheld task text. */
+  const [dataUse, setDataUse] = useState<DataUseView | null>(initial?.dataUse ?? null);
+  const [allProviders, setAllProviders] = useState(initial?.allProviders ?? false);
+  const [withheldReason, setWithheldReason] = useState<TaskTextDecision['reason']>(initial?.reason);
   const [reviewerId, setReviewerId] = useState('');
   const [scope, setScope] = useState<string[]>(() => {
     const permitted = seedRepository?.write_paths ?? [];
@@ -202,9 +328,15 @@ function TaskIntakeForm({ capabilities, userId, busy, feedback, onSubmit, taskPa
     if (!taskParam) { setPrefill({ status: 'none' }); return; }
     let active = true;
     setPrefill({ status: 'loading', taskId: taskParam });
-    Promise.all([tasksApi.get(taskParam), agentRuntimeApi.dataUse().catch(() => null)]).then(([task, dataUse]) => {
+    Promise.all([tasksApi.get(taskParam), agentRuntimeApi.dataUse().catch(() => null)]).then(([task, view]) => {
       if (!active) return;
-      const result = taskPrefill(task, userId, { includeTaskText: taskTextAllowed(dataUse, task.external_ref) });
+      // Decision 9a (A-26.7): a newer server counts the gated providers of the configured profiles this
+      // form offers. No agent version is chosen yet, so this is the widest offer (a version only narrows it).
+      const decision = taskTextDecision(view, task.external_ref, offeredProviders(capabilities));
+      setDataUse(view);
+      setAllProviders(decision.allProviders);
+      setWithheldReason(decision.reason);
+      const result = taskPrefill(task, userId, { includeTaskText: decision.allowed });
       if (!result.ok) { setPrefill({ status: 'blocked', value: result }); return; }
       setPrefill({ status: 'linked', value: result });
       setTaskRef(result.taskRef);
@@ -288,11 +420,15 @@ function TaskIntakeForm({ capabilities, userId, busy, feedback, onSubmit, taskPa
   // A story run needs its task: without the link, the form is a manual run and sends no story.
   const storyReason = linked ? storyBlockedReason(storyState, scope) : null;
   const unpermitted = storyReady && repository ? storyOutsideRepository(storyReady.write_paths, repository.write_paths) : [];
+  const chosenModel = models.find(item => item.id === modelId);
+  // Copied task text never goes to a provider the operator has not confirmed (decision 9a, A-26.7).
+  const providerBlocked = taskTextProviderBlocked(linked, dataUse, chosenModel);
   const blockedReason = !capabilities.enabled ? 'The operator has not enabled the coding runtime.'
     : capabilities.blockers.length ? 'Resolve the runtime blockers listed above first (operator action).'
     : !repositories.length ? (agent ? 'The chosen agent version has no repository you can start runs in.' : 'Your account does not own an approved repository.')
     : prefill.status === 'loading' ? 'Loading the linked task…'
     : storyReason ? storyReason
+    : providerBlocked ? TASK_TEXT_PROVIDER_BLOCKED_TEXT
     : repository && !scope.length ? 'Select at least one permitted file.'
     : placeholders.problems.length ? 'Correct the placeholders you allow (see the problems listed under that field).'
     : '';
@@ -300,7 +436,7 @@ function TaskIntakeForm({ capabilities, userId, busy, feedback, onSubmit, taskPa
 
   return <form className="space-y-4 p-4" onSubmit={event => {
     event.preventDefault();
-    if (!repository || !deadline || prefill.status === 'loading' || storyReason || placeholders.problems.length) return;
+    if (!repository || !deadline || prefill.status === 'loading' || storyReason || providerBlocked || placeholders.problems.length) return;
     onSubmit(buildAssignment(
       { taskRef, repositoryId, modelId, reviewerId, goal, criteria, nonGoals, scope, deadline, placeholders: placeholders.items },
       linked ? { taskId: linked.taskId, projectId: linked.projectId } : null,
@@ -310,8 +446,8 @@ function TaskIntakeForm({ capabilities, userId, busy, feedback, onSubmit, taskPa
   }}>
     {prefill.status === 'loading' && <p role="status" className={hintClass}>Loading task {prefill.taskId}…</p>}
     {linked && <LinkedTaskNotice linked={linked} projectName={projectName} onManualRun={switchToManualRun} storyKey={storyReady?.story_key} />}
-    {linked?.taskTextWithheld && <p role="note" className={hintClass}>{TASK_TEXT_WITHHELD_NOTE}</p>}
-    {linked && <StoryRunNotice story={storyState} taskId={linked.taskId} withheld={linked.taskTextWithheld} />}
+    {linked?.taskTextWithheld && <p role="note" className={hintClass}>{taskTextWithheldNote({ allProviders, reason: withheldReason })}</p>}
+    {linked && <StoryRunNotice story={storyState} taskId={linked.taskId} withheld={linked.taskTextWithheld} allProviders={allProviders} reason={withheldReason} />}
     {prefill.status === 'blocked' && <div role="alert" className="space-y-2 rounded-lg border border-amber-700 bg-amber-950/30 p-3 text-sm text-amber-200">
       <p className="font-medium">Task “{prefill.value.title}” cannot start a coding run yet.</p>
       <p>{prefill.value.reason}</p>
@@ -348,13 +484,19 @@ function TaskIntakeForm({ capabilities, userId, busy, feedback, onSubmit, taskPa
       </select>
     </label>
     <label className={labelClass}>Server model profile
-      <select required className={fieldClass} value={modelId} onChange={event => setModelId(event.target.value)}>
+      <select required className={fieldClass} value={modelId} onChange={event => setModelId(event.target.value)}
+        aria-describedby={chosenModel && (chosenModel.provider === 'anthropic' || chosenModel.provider === 'openai') ? 'coding-model-hint' : undefined}>
         <option value="">Select provider/model</option>
         {models.map(model => <option key={model.id} value={model.id} disabled={!model.configured}>
-          {modelOptionText(model)}
+          {profileOptionText(model)}
         </option>)}
       </select>
     </label>
+    {/* A Claude or OpenAI profile (WS16): whether an operator-run live check passed, and which key pays. */}
+    {chosenModel && (chosenModel.provider === 'anthropic' || chosenModel.provider === 'openai') && <div id="coding-model-hint" data-testid="coding-model-hint" className="space-y-1">
+      <p className={hintClass}>{liveCheckText(chosenModel.live_check)}</p>
+      <p className={hintClass}>{`Credits come from the ${keyLabelName(chosenModel.key_label) ?? KEY_LABEL_NAMES.standard} key. When they run out, Builder says so and does not switch profiles.`}</p>
+    </div>}
     <p className={hintClass}>Model profiles and credentials are configured by the backend operator. Keys never belong in this form.</p>
     <label className={labelClass}>Distinct reviewer account
       <select required className={fieldClass} value={reviewerId} onChange={event => { reviewerChosen.current = true; setReviewerId(event.target.value); }}>

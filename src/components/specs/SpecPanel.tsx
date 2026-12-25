@@ -19,6 +19,7 @@ import {
   type VersionView,
 } from '../../types/specs';
 import { whenText } from '../tasks/format';
+import { modelCallSummary } from '../models/modelText';
 import { ArtifactCard, type CardBlocks, type CardEntry } from './ArtifactCard';
 import { ArtifactEditor, DraftConflict } from './ArtifactEditor';
 import { storyStatuses } from './board';
@@ -155,11 +156,15 @@ export function actorName(accountId: string, viewerId: string, nameOf?: (account
   return (accountId && nameOf?.(accountId)) || (accountId ? `account ${accountId.slice(0, 8)}` : 'an unknown account');
 }
 
-/** A model draft's outcome in Builder's fixed words (never model text); a failed or stale attempt is an error. */
+/**
+ * A model draft's outcome in Builder's fixed words (never model text); a failed or stale attempt is
+ * an error. A Claude or OpenAI attempt's record (WS16) adds " Model: Claude (Anthropic) · …".
+ */
 export function draftOutcome(result: ModelDraftResult, title: string): Message {
   const text = result.attempt.text ?? `The AI draft ended as "${humanCode(result.attempt.status)}".`;
   const failed = result.attempt.status === 'failed' || result.attempt.status === 'stale';
-  return { tone: failed ? 'error' : 'notice', text: `${title}: ${text}` };
+  const summary = modelCallSummary(result.attempt.model_call);
+  return { tone: failed ? 'error' : 'notice', text: `${title}: ${text}${summary ? ` Model: ${summary}.` : ''}` };
 }
 
 /** The epic keys of an approved requirements view, in document order. */

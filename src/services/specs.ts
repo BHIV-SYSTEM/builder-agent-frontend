@@ -1,4 +1,5 @@
 import { ApiError, apiBlobRequest, apiRequest, getApiBaseUrl } from './api';
+import { normalizeModelCall } from '../components/models/modelText';
 import { answerDefinite } from './artifacts';
 import { errorCode, NOTHING_SENT_CODES, stableJson } from './coding';
 import { requestTickets, textIdentity } from './requestTickets';
@@ -240,6 +241,9 @@ function lintOf(raw: unknown): LintCounts {
 
 function summaryOf(value: Json): VersionSummary | null {
   if (typeof value.id !== 'string' || !isKind(value.kind)) return null;
+  // WS16: a Claude or OpenAI model version's record; kept only when it is one, so every other
+  // version keeps exactly its earlier keys.
+  const call = normalizeModelCall(value.model_call);
   return {
     id: value.id,
     spec_id: text(value.spec_id),
@@ -266,6 +270,7 @@ function summaryOf(value: Json): VersionSummary | null {
     created_by: text(value.created_by),
     created_at: str(value.created_at),
     updated_at: str(value.updated_at),
+    ...(call ? { model_call: call } : {}),
   };
 }
 
@@ -418,6 +423,9 @@ export function normalizeState(raw: unknown): SpecState | null {
 
 function attemptOf(raw: unknown): DraftAttempt {
   const value = record(raw) ?? {};
+  // WS16: the server sends model_call on every attempt (null for Gemini and the doubles); the key
+  // is kept only for a record.
+  const call = normalizeModelCall(value.model_call);
   return {
     id: text(value.id),
     spec_id: text(value.spec_id),
@@ -436,6 +444,7 @@ function attemptOf(raw: unknown): DraftAttempt {
     created_by: text(value.created_by),
     created_at: str(value.created_at),
     finished_at: str(value.finished_at),
+    ...(call ? { model_call: call } : {}),
   };
 }
 

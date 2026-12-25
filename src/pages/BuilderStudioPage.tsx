@@ -22,6 +22,7 @@ import { Badge } from '../components/common/Badge';
 import { Button, type ButtonVariant } from '../components/common/Button';
 import { FIELD_CLASS } from '../components/common/fieldStyles';
 import { Digest } from '../components/coding/Digest';
+import { profileOptionText } from '../components/models/modelText';
 import { HolderMarker, MARKER_WORDS, initialsOf, serverTime, type StationState } from '../components/route';
 import { useAuth } from '../context/AuthContext';
 import { agentRuntimeApi } from '../services/agentRuntime';
@@ -1323,12 +1324,20 @@ export function VersionEditor({
   const modelOptions = [
     ...models.map((model) => ({
       id: model.id,
-      label: (
-        <>
-          {model.provider} / {model.model}, version {model.version}{' '}
-          <span className="font-mono text-surface-400">({model.id})</span>
-        </>
-      ),
+      // WS16: Claude and OpenAI by provider, key label and model (profileOptionText); every other
+      // provider keeps its label of before. The mono id stays each label's first .font-mono element.
+      label:
+        model.provider === 'anthropic' || model.provider === 'openai' ? (
+          <>
+            {profileOptionText(model)}{' '}
+            <span className="font-mono text-surface-400">({model.id})</span>
+          </>
+        ) : (
+          <>
+            {model.provider} / {model.model}, version {model.version}{' '}
+            <span className="font-mono text-surface-400">({model.id})</span>
+          </>
+        ),
       warning: [
         model.configured ? '' : 'Credentials are not configured on this server.',
         // Reported for UniGuru profiles; false until the owner provides native-inference evidence.

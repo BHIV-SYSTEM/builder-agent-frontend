@@ -3,6 +3,7 @@ import { Button } from '../common/Button';
 import { FIELD_HINT_CLASS } from '../common/fieldStyles';
 import { Digest } from '../coding/Digest';
 import { chipTone, statusChipClass, toneText } from '../coding/ui';
+import { modelCallSummary } from '../models/modelText';
 import { whenText } from '../tasks/format';
 import type { ArtifactKind, VersionSummary, VersionView } from '../../types/specs';
 import { domId } from './board';
@@ -153,6 +154,8 @@ export function ArtifactCard({
   const headingId = domId('spec-card', entry.kind, entry.epic_key);
   const reasonId = `${headingId}-reason`;
   const latest = entry.latest;
+  // WS16: only a Claude or OpenAI model version carries a model-call record.
+  const draftedWith = latest ? modelCallSummary(latest.model_call) : null;
   const approved = entry.approved;
   const startNew = !latest || START_STATUSES.includes(latest.status);
   const decided = latest?.approvals.find((item) => item.user_id === viewerId) ?? null;
@@ -195,6 +198,7 @@ export function ArtifactCard({
           <span className="text-sm text-surface-300">{NO_VERSION_TEXT}</span>
         )}
       </div>
+      {draftedWith && <p className="mt-1 break-words text-sm text-surface-300">{`Drafted with ${draftedWith}`}</p>}
       {entry.optional && !latest && <p className="mt-1 max-w-prose text-sm text-surface-300">{OPTIONAL_BRIEF_TEXT}</p>}
 
       {latest && (

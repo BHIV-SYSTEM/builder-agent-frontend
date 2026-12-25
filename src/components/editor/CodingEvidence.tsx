@@ -3,7 +3,7 @@ import { ChevronRight, Info, TriangleAlert } from 'lucide-react';
 import type { CodingFailure, CodingHonesty, CodingResult, CodingRun } from '../../types/coding';
 import { codingStatus, describeFailure } from '../../services/coding';
 import { HolderMarker } from '../route';
-import { formatWhen } from '../coding/activity';
+import { attemptFacts, formatWhen } from '../coding/activity';
 import { parseUnifiedDiff } from '../coding/diff';
 import { DiffCounts } from '../coding/DiffView';
 import { Digest } from '../coding/Digest';
@@ -11,6 +11,7 @@ import { allContainerRuns, durationText, isContainerRun, originsOf, originText, 
 import { dataUseText, testCountsText } from '../coding/honesty';
 import { HonestyChecks } from '../coding/HonestyChecks';
 import { codeClass, factLabelClass, paneTitleClass, toneText } from '../coding/ui';
+import { modelCallLines } from '../models/modelText';
 
 // Terminal chrome is always dark (like .ide-terminal: #D9DEE3 on #15191D), so it uses fixed
 // colours, not theme tokens. Bar: #C1C8CF on #1E2328 (9.4:1).
@@ -129,11 +130,15 @@ export function CodingPlanPanel({ run, honesty, ticked, onTick, canAcknowledge =
       <summary className="flex cursor-pointer list-none items-center gap-1.5 font-semibold text-white [&::-webkit-details-marker]:hidden">
         <ChevronRight aria-hidden="true" className="h-4 w-4 shrink-0 text-surface-400 transition-transform group-open:rotate-90" />Model planning attempts ({attempts.length})
       </summary>
-      <ol className="mt-3 space-y-2">{attempts.map((item, index) => <li key={`${item.at}:${index}`} className="break-words">
-        <span className="font-medium text-white">Attempt {item.attempt ?? '?'}</span>{', '}<time dateTime={item.at}>{formatWhen(item.at)}</time>{': '}{item.outcome.replace(/_/g, ' ')}
-        {(item.tokens_used !== undefined || item.resolved_model) && <span className="text-surface-300"> ({[item.tokens_used !== undefined ? `${item.tokens_used} tokens` : '', item.resolved_model ? `model ${item.resolved_model}` : ''].filter(Boolean).join(', ')})</span>}
-        {describeFailure(item.details).map(line => <span key={line} className="block pl-4 text-surface-300">{line}</span>)}
-      </li>)}</ol>
+      <ol className="mt-3 space-y-2">{attempts.map((item, index) => {
+        // Tokens and the reported model; a Claude or OpenAI call's record adds its summary (WS16).
+        const facts = attemptFacts(item);
+        return <li key={`${item.at}:${index}`} className="break-words">
+          <span className="font-medium text-white">Attempt {item.attempt ?? '?'}</span>{', '}<time dateTime={item.at}>{formatWhen(item.at)}</time>{': '}{item.outcome.replace(/_/g, ' ')}
+          {facts.length > 0 && <span className="text-surface-300"> ({facts.join(', ')})</span>}
+          {describeFailure(item.details).map(line => <span key={line} className="block pl-4 text-surface-300">{line}</span>)}
+        </li>;
+      })}</ol>
     </details>}
   </div>;
 }
@@ -213,6 +218,8 @@ export function CodingTestsPanel({ run }: { run: CodingRun }) {
 export function CodingEvidence({ run }: { run: CodingRun }) {
   const data = run.details;
   const files = Object.entries(data.snapshot.files || {});
+  // A Claude or OpenAI plan's model-call record (WS16); empty for Gemini, older servers and runs before a plan.
+  const callLines = modelCallLines(data.model_call);
   const handoffs: [string, string][] = [
     ['PARIKSHAK validation', data.independent_validation.status],
     ['BUCKET canonical evidence', data.canonical_evidence.status],
@@ -224,6 +231,7 @@ export function CodingEvidence({ run }: { run: CodingRun }) {
         <Fact label="Agent"><span className={codeClass}>{data.agent.id}</span>, version {data.agent.version}</Fact>
         <Fact label="Model (declared)"><span className={codeClass}>{data.model.provider}/{data.model.model}</span>, version {data.model.version}</Fact>
         <Fact label="Provider-reported model">{data.resolved_model || 'Not reported'}</Fact>
+        {callLines.length > 0 && <Fact label="Model call" wide><span data-testid="coding-model-call" className="block space-y-0.5">{callLines.map(line => <span key={line} className="block">{line}</span>)}</span></Fact>}
         <Fact label="Model attempts"><span className="tabular-nums">{data.model_attempts} of {data.assignment.model_attempt_budget}</span></Fact>
         <Fact label="Tokens"><span className="tabular-nums">{data.tokens_used ?? 'Not reported'}</span></Fact>
         <Fact label="Cost"><span className="tabular-nums">{data.cost ?? 'Not reported'}</span></Fact>

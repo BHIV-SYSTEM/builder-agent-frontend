@@ -26,6 +26,7 @@ import { SettingsPage } from './pages/SettingsPage';
 import { HistoryPage } from './pages/HistoryPage';
 import { WorkspacePage } from './pages/WorkspacePage';
 import { TopNav } from './components/layout/TopNav';
+import { CREDITS_TEXT } from './components/models/modelText';
 
 const mockUseHealth = vi.fn();
 const mockUseProjects = vi.fn();
@@ -482,6 +483,67 @@ describe('Phase 2 Step 2.3 — AI Workflow, Telemetry & Error Handling', () => {
       );
       expect(blocked.canRetry).toBe(false);
       expect(blocked.retryHint).toContain('AI_PROVIDER=gemini');
+    });
+
+    it('gives the WS16 answers an operator hint that fits every provider (D-W75)', async () => {
+      // The credits text: an operator action, never a retry (Builder does not switch keys).
+      const credits = formatGenerationFailureNotice(CREDITS_TEXT, { status: 'failed' });
+      expect(credits).toEqual({
+        message: "This profile's credits are used up; choose another profile.",
+        retryHint: 'The operator can add credits, or change AI_PROVIDER or AI_CLAUDE_KEY_LABEL in the backend .env. Builder does not switch keys.',
+        canRetry: false,
+      });
+      // Only the exact text: another message that mentions credits keeps the default hint.
+      expect(formatGenerationFailureNotice(`${CREDITS_TEXT} Extra.`, { status: 'failed' }).canRetry).toBe(true);
+
+      // The configuration text names no provider; the hint names none either.
+      const configuration = formatGenerationFailureNotice('AI provider configuration is invalid or the configured model is unavailable.', { status: 'failed' });
+      expect(configuration.retryHint).toBe(
+        "Check AI_PROVIDER and that provider's model and key settings in the backend .env (Settings → Model providers lists them), then restart the backend.",
+      );
+      expect(configuration.canRetry).toBe(false);
+      expect(configuration.retryHint).not.toContain('GEMINI');
+      // The same text answered as a 503 (a refused model setting) gets the same hint.
+      expect(formatGenerationFailureNotice('AI provider configuration is invalid or the configured model is unavailable.', { httpStatus: 503 }).retryHint).toBe(configuration.retryHint);
+
+      // No provider: the three providers are named.
+      const blocked = formatGenerationFailureNotice("AI provider is 'none'. Generation blocked until a provider is configured in backend environment.", { status: 'blocked_no_provider' });
+      expect(blocked.retryHint).toBe(
+        "Set AI_PROVIDER=gemini, anthropic or openai and that provider's model and key settings in the backend .env (Settings → Model providers lists them), then restart the backend.",
+      );
+
+      // A data-use refusal (503, "Nothing was sent."): the operator confirms data use; nothing to retry.
+      const HINT = 'Ask the operator to confirm data use for this provider; nothing was sent.';
+      for (const text of [
+        'The operator has not confirmed Claude data use (CLAUDE_DATA_USE_ATTESTED), so Builder does not send real code, task text, documents or Niyantran text to Claude. Nothing was sent.',
+        'The operator has not confirmed OpenAI data use (OPENAI_DATA_USE_ATTESTED), so Builder does not send real code, task text, documents or Niyantran text to OpenAI. Nothing was sent.',
+        'The operator has not confirmed a paid Gemini key, so Builder does not send real code, task text, documents or Niyantran text to Gemini. Nothing was sent.',
+      ]) {
+        const refused = formatGenerationFailureNotice(text, { httpStatus: 503 });
+        expect(refused).toEqual({ message: text, retryHint: HINT, canRetry: false });
+        expect(refused.retryHint).not.toContain('connectivity');
+      }
+      // A 403 data-use refusal is not a key or ownership problem either.
+      expect(formatGenerationFailureNotice('The synthetic test harness is allowed only in the test environment. Nothing was sent.', { httpStatus: 403 }).retryHint).toBe(HINT);
+      // A key that is not configured keeps the configuration hint, and another 503 the connectivity hint.
+      expect(formatGenerationFailureNotice("This profile's key is not configured on the server (CLAUDE_PLAN_CREDITS_API_KEY). Nothing was sent.", { httpStatus: 503 }).retryHint).toBe(configuration.retryHint);
+      expect(formatGenerationFailureNotice('Service unavailable', { httpStatus: 503 }).retryHint).toBe('Check backend connectivity and click Submit manually to retry.');
+
+      // A failed job with the credits text, through the submission flow: the prompt stays, no retry hint to resubmit.
+      const outcome = await executePromptSubmission({
+        projectId: 'p1',
+        promptText: 'Add /billing endpoint with tests',
+        aiProviderLabel: 'anthropic',
+        submitPrompt: async () => ({
+          id: 'pr-credits-1', project_id: 'p1', user_id: 'u1', text: 'Add /billing endpoint with tests', status: 'failed',
+          response: CREDITS_TEXT, generation_job_id: 'job-credits-1', created_at: '2026-12-25T00:00:00Z',
+        }),
+        fetchGenerationJob: async () => ({
+          id: 'job-credits-1', project_id: 'p1', prompt_id: 'pr-credits-1', status: 'failed', ai_provider: 'anthropic',
+          model: 'claude-opus-5-5', error_message: CREDITS_TEXT, created_at: '2026-12-25T00:00:00Z', completed_at: '2026-12-25T00:00:05Z',
+        }),
+      });
+      expect(outcome.failureNotice).toEqual(credits);
     });
 
     it('preserves user prompt, shows actionable failure notice, and never auto-resubmits or emits success when job fails', async () => {

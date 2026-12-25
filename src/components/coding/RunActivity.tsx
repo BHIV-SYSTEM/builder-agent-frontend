@@ -1,5 +1,6 @@
 import { Bot, ShieldAlert, ShieldCheck, ShieldX } from 'lucide-react';
 import type { CodingRun } from '../../types/coding';
+import { modelCallLines } from '../models/modelText';
 import { formatWhen, gateLabel, integrityView, registryTag, timelineItems } from './activity';
 import { Digest } from './Digest';
 import { allContainerRuns, originsOf } from './evidence';
@@ -98,9 +99,14 @@ function IntegrityAssessment({ view }: { view: ReturnType<typeof integrityView> 
   </section>;
 }
 
-/** What steered the run: agent identity, model and pinned source. */
+/**
+ * What steered the run: agent identity, model and pinned source. A Claude or OpenAI plan's
+ * model-call record (WS16) adds its provider, key label, models, any fallback and, for the
+ * labelled offline double, that no provider was called; a run without one renders as before.
+ */
 export function AgentIdentity({ run }: { run: CodingRun }) {
   const { agent, model, snapshot } = run.details;
+  const callLines = modelCallLines(run.details.model_call);
   return <section aria-label="Agent identity" className="space-y-1.5 text-sm">
     <h3 className={`${paneTitleClass} flex items-center gap-2`}><Bot aria-hidden="true" className="h-4 w-4 text-surface-400" />Agent identity</h3>
     <p className="break-words"><span className={codeClass}>{agent.id}@{agent.version}</span> <span className="text-surface-300">({registryTag(agent.registry_status)})</span></p>
@@ -112,6 +118,9 @@ export function AgentIdentity({ run }: { run: CodingRun }) {
     <p className="text-surface-300">Supervisor: {agent.supervisor || 'Not recorded'}</p>
     <p className="break-words text-surface-300">Model: <span className={codeClass}>{model.provider}/{model.model}</span>, declared version {model.version}</p>
     <p className="break-words text-surface-300">Provider-reported model: {run.details.resolved_model || 'Not reported'}</p>
+    {callLines.length > 0 && <div data-testid="activity-model-call" className="space-y-0.5">
+      {callLines.map(line => <p key={line} className="break-words text-surface-300">{line}</p>)}
+    </div>}
     <p className="break-all text-surface-300">Source: <span className={codeClass}>{run.details.assignment.repository_id}@{snapshot.commit.slice(0, 12)}</span></p>
   </section>;
 }

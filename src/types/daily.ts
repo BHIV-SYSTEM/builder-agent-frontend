@@ -4,6 +4,7 @@
  * to Niyantran (an AIM line, a progress note) goes only after you preview and confirm it. Nothing
  * here starts or ends the Niyantran attendance day, and no route of it is ever called.
  */
+import type { ModelCallRecord } from './models';
 
 /** Builder's ledger state of one AIM line (daily_aims.state). */
 export type AimLineState =
@@ -180,6 +181,11 @@ export interface EodTaskDraft {
   progress_link: string | null;
   copy_texts: { notes: string; achievements: string; blockers: string };
   warnings: DailyWarning[];
+  /**
+   * WS16: present only on a model-drafted entry (the digests of the draft's facts, typed loosely);
+   * a Claude or OpenAI entry also holds the call's model-call/1 record. Only `model_call` is read.
+   */
+  generation?: { model_call?: ModelCallRecord | null } & Record<string, unknown>;
 }
 
 /** POST /daily/eod/drafts (E14). */

@@ -6,11 +6,12 @@ import {
   PromptItem,
   ProposedChange,
 } from '../types';
+import { CREDITS_TEXT } from '../components/models/modelText';
 
 export type StatusBadgeVariant = 'brand' | 'success' | 'warning' | 'error' | 'neutral' | 'cyan';
 
 export interface AiProviderStatusDisplay {
-  state: 'loading' | 'unavailable' | 'none' | 'gemini' | 'configured';
+  state: 'loading' | 'unavailable' | 'none' | 'gemini' | 'configured' | 'anthropic' | 'openai';
   badgeLabel: string;
   badgeVariant: StatusBadgeVariant;
   gateLabel: string;
@@ -88,6 +89,23 @@ export function getAiProviderStatus(
         health.provider_configured === false
           ? 'Gemini is selected but its backend key is missing.'
           : 'Gemini is configured. Provider availability is confirmed only by a successful request. Changes require human approval.',
+    };
+  }
+
+  // WS16: Claude and OpenAI. Configured is a setting, never a verified key: a neutral badge and ink text.
+  if (provider === 'anthropic' || provider === 'openai') {
+    const name = provider === 'anthropic' ? 'Claude (Anthropic)' : 'OpenAI';
+    const missing = health.provider_configured === false;
+    return {
+      state: provider,
+      badgeLabel: name,
+      badgeVariant: 'neutral',
+      gateLabel: missing ? `${name} key missing` : `${name} configured (not verified)`,
+      gateTextClass: 'text-surface-100 font-medium',
+      navTextClass: 'text-surface-100 font-semibold',
+      description: missing
+        ? `${name} is selected but the key for the server's key label is missing.`
+        : `${name} is configured. Configured is not verified: only a successful request or the operator's live check shows that the key works. Changes require human approval.`,
     };
   }
 
@@ -329,14 +347,37 @@ export function formatGenerationFailureNotice(
   const cleaned = (rawMessage || '').trim();
   const lower = cleaned.toLowerCase();
   const httpStatus = options.httpStatus;
+  const configuration = /configuration is invalid|model .* unavailable|not configured/.test(lower);
 
   if (options.status === 'blocked_no_provider' || lower.includes("provider is 'none'")) {
     return {
       message:
         cleaned ||
         "AI provider is 'none'. Generation blocked until a provider is configured in backend environment.",
+      // WS16 (D-W75): any of the three providers can be set.
       retryHint:
-        'Configure AI_PROVIDER=gemini and GEMINI_API_KEY in backend .env, then restart the backend.',
+        "Set AI_PROVIDER=gemini, anthropic or openai and that provider's model and key settings in the backend .env (Settings → Model providers lists them), then restart the backend.",
+      canRetry: false,
+    };
+  }
+
+  // WS16 (D-W75): a profile's credits are used up (the backend's fixed text). Submitting again fails
+  // the same way: Builder never switches key, profile or provider by itself.
+  if (cleaned === CREDITS_TEXT) {
+    return {
+      message: cleaned,
+      retryHint:
+        'The operator can add credits, or change AI_PROVIDER or AI_CLAUDE_KEY_LABEL in the backend .env. Builder does not switch keys.',
+      canRetry: false,
+    };
+  }
+
+  // D-W75: the provider data-use gate refused before anything was sent (its text ends "Nothing was
+  // sent."); only the operator's confirmation changes that. A configuration text keeps its own hint.
+  if (lower.endsWith('nothing was sent.') && !configuration) {
+    return {
+      message: cleaned,
+      retryHint: 'Ask the operator to confirm data use for this provider; nothing was sent.',
       canRetry: false,
     };
   }
@@ -353,11 +394,12 @@ export function formatGenerationFailureNotice(
     };
   }
 
-  if (/configuration is invalid|model .* unavailable|not configured/.test(lower)) {
+  if (configuration) {
     return {
       message: cleaned || 'AI provider configuration is invalid or unavailable.',
+      // WS16 (D-W75): the server's text names no provider, and Claude and OpenAI have their own settings.
       retryHint:
-        'Check AI_PROVIDER, GEMINI_MODEL, and GEMINI_API_KEY in backend .env, then restart the backend.',
+        "Check AI_PROVIDER and that provider's model and key settings in the backend .env (Settings → Model providers lists them), then restart the backend.",
       canRetry: false,
     };
   }
