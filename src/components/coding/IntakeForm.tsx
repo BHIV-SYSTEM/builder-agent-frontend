@@ -207,6 +207,8 @@ export function StoryRunNotice({ story, taskId, withheld = false, allProviders =
     <p className="break-words font-semibold text-white">{storyNote(value)}</p>
     <p className="text-surface-300">{withheld ? STORY_PREFILL_FILES_ONLY_NOTE : STORY_PREFILL_NOTE}</p>
     {withheld && <p role="note" className="text-surface-300">{reason === 'unknown' ? STORY_TEXT_UNREAD_NOTE : reason === 'niyantran_consent' ? STORY_TEXT_WITHHELD_NIYANTRAN_NOTE : allProviders ? STORY_TEXT_WITHHELD_ALL_PROVIDERS_NOTE : STORY_TEXT_WITHHELD_NOTE}</p>}
+    {/* WS15 step B (A-20): the base a stacked story run starts from, in the server's words. */}
+    {value.stack?.text && <p className="break-words text-surface-200">{value.stack.text}</p>}
     {value.blockers.length > 0 && <div role="alert" className={`space-y-1 rounded-md border p-3 ${toneBox.warning}`}>
       <p className="font-medium">{`Story ${value.story_key} cannot start a run yet:`}</p>
       <ul id={STORY_BLOCKERS_ID} className="list-disc space-y-0.5 pl-5">

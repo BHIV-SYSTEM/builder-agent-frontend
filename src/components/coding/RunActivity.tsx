@@ -1,6 +1,7 @@
 import { Bot, ShieldAlert, ShieldCheck, ShieldX } from 'lucide-react';
 import type { CodingRun } from '../../types/coding';
 import { modelCallLines } from '../models/modelText';
+import { stackedSourceSuffix } from '../specs/stepB';
 import { formatWhen, gateLabel, integrityView, registryTag, timelineItems } from './activity';
 import { Digest } from './Digest';
 import { allContainerRuns, originsOf } from './evidence';
@@ -121,6 +122,6 @@ export function AgentIdentity({ run }: { run: CodingRun }) {
     {callLines.length > 0 && <div data-testid="activity-model-call" className="space-y-0.5">
       {callLines.map(line => <p key={line} className="break-words text-surface-300">{line}</p>)}
     </div>}
-    <p className="break-all text-surface-300">Source: <span className={codeClass}>{run.details.assignment.repository_id}@{snapshot.commit.slice(0, 12)}</span></p>
+    <p className="break-all text-surface-300">Source: <span className={codeClass}>{run.details.assignment.repository_id}@{snapshot.commit.slice(0, 12)}{stackedSourceSuffix(snapshot.stack)}</span></p>
   </section>;
 }

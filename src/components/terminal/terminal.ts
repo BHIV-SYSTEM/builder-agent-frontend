@@ -16,6 +16,7 @@ import type {
   TerminalSessionView,
   TerminalSource,
 } from '../../types/terminal';
+import type { CodingRun } from '../../types/coding';
 
 /*
  * The Terminal tab's wording and rules (WS14 terminal v1; architecture A-13 and A-17). Pure: no
@@ -57,6 +58,39 @@ export const SOURCE_HINTS: Record<TerminalSource, string> = {
 /** An unavailable source whose reason the server did not send. */
 export const UNKNOWN_SOURCE_TEXT = 'The server did not report whether these files can be used.';
 export const SOURCES: readonly TerminalSource[] = ['candidate', 'snapshot'];
+
+/*
+ * A stacked story run (WS15 step B, A-20, A-26 CR-28 b): its pinned files are the pinned commit plus
+ * Builder's own copy of the accepted changes of the stories it depends on (`details.snapshot.stack`),
+ * so the tab names that base honestly. SOURCE_LABELS and SOURCE_HINTS stay as they are.
+ */
+export const STACKED_SOURCE_LABEL = 'Pinned commit plus stacked stories';
+export const STACKED_SOURCE_HINT =
+  "The run's base: the pinned commit plus the accepted changes of the stories it depends on, without this run's changes.";
+export const STACKED_CANDIDATE_HINT =
+  "The run's approved plan applied to the pinned commit plus the accepted changes of the stories it depends on.";
+/**
+ * The server's two pinned-commit reasons (backend app/terminal/files.py, `plan_not_approved` and
+ * `snapshot_needs_approval`, never edited), as a stacked run reads them. Exact matches only: any
+ * other reason is shown as the server sent it.
+ */
+export const STACKED_REASONS: Record<string, string> = {
+  "The run's plan is not approved, so its changes cannot run in the sandbox. Use the pinned commit instead.":
+    "The run's plan is not approved, so its changes cannot run in the sandbox. Use the pinned commit plus stacked stories instead.",
+  'This server opens the pinned commit only after the plan is approved.':
+    'This server opens the pinned commit plus stacked stories only after the plan is approved.',
+};
+
+/** A run is stacked when `details.snapshot.stack.runs` is a non-empty list (read defensively: callers may pass a partial run). */
+function stackedRun(run: Pick<CodingRun, 'details'> | null | undefined): boolean {
+  const runs = run?.details?.snapshot?.stack?.runs;
+  return Array.isArray(runs) && runs.length > 0;
+}
+
+/** A source's name: the stacked base for a stacked run's pinned files, else SOURCE_LABELS. */
+export function sourceLabel(source: TerminalSource, run?: Pick<CodingRun, 'details'> | null): string {
+  return source === 'snapshot' && stackedRun(run) ? STACKED_SOURCE_LABEL : SOURCE_LABELS[source];
+}
 
 /** Where a session ran: by its runner origin once it started, else not started (D-T54). */
 export const ORIGIN_TEXTS: Record<Exclude<TerminalOrigin, null> | 'not_started' | 'not_reported', string> = {
@@ -360,11 +394,18 @@ export function initialSource(eligibility: TerminalEligibility | null | undefine
   return SOURCES.find((source) => eligibility?.[source].available === true) ?? null;
 }
 
-/** The text under a source: its hint when it can be used, else the server's reason. */
-export function sourceNote(eligibility: TerminalEligibility | null | undefined, source: TerminalSource): string {
+/**
+ * The text under a source: its hint when it can be used, else the server's reason. For a stacked
+ * run (A-26 CR-28 b) the hints name the stacked base, and the server's two pinned-commit reasons
+ * read "the pinned commit plus stacked stories" (STACKED_REASONS, exact matches only).
+ */
+export function sourceNote(eligibility: TerminalEligibility | null | undefined, source: TerminalSource, run?: Pick<CodingRun, 'details'> | null): string {
   const state = eligibility?.[source];
-  if (state?.available) return SOURCE_HINTS[source];
-  return state?.reason ?? UNKNOWN_SOURCE_TEXT;
+  const stacked = stackedRun(run);
+  if (state?.available) return stacked ? (source === 'snapshot' ? STACKED_SOURCE_HINT : STACKED_CANDIDATE_HINT) : SOURCE_HINTS[source];
+  const reason = state?.reason;
+  if (stacked && typeof reason === 'string' && own(STACKED_REASONS, reason)) return STACKED_REASONS[reason];
+  return reason ?? UNKNOWN_SOURCE_TEXT;
 }
 
 /** The language a start sends: the select's value (more than one), the only one, or null (none). */

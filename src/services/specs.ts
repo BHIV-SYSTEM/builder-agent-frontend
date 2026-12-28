@@ -1,20 +1,26 @@
 import { ApiError, apiBlobRequest, apiRequest, getApiBaseUrl } from './api';
 import { normalizeModelCall } from '../components/models/modelText';
-import { answerDefinite } from './artifacts';
-import { errorCode, NOTHING_SENT_CODES, stableJson } from './coding';
+import { answerDefinite, DOWNLOAD_TIMEOUT_MS } from './artifacts';
+import { errorCode, focusDecisionOf, focusRecommendationOf, NOTHING_SENT_CODES, stableJson } from './coding';
 import { requestTickets, textIdentity } from './requestTickets';
+import { safeDownloadName, saveBlob } from './saveFile';
 import {
   ARTIFACT_KINDS,
+  SPEC_POLICY_KEYS,
   TRACKS,
   type ApprovalView,
   type ArtifactEntry,
   type ArtifactKind,
   type DraftAttempt,
   type DroppedEntry,
+  type ImpactView,
   type LintCounts,
   type LintFinding,
   type ModelCallEstimate,
   type ModelDraftResult,
+  type PatchPreview,
+  type PlannedStackEntry,
+  type PolicyDeviation,
   type PrefillBlocker,
   type Readiness,
   type ReadinessFinding,
@@ -22,17 +28,26 @@ import {
   type SpecChange,
   type SpecConfig,
   type SpecCounts,
+  type SpecCoverage,
   type SpecCreateRequest,
   type SpecDocument,
   type SpecEvent,
+  type SpecPolicy,
   type SpecReason,
   type SpecState,
   type SpecSummary,
   type SpecTrack,
+  type SpineDecision,
+  type SpineQuestion,
   type StoryEntry,
   type StoryPacket,
   type StoryPrefill,
+  type StoryReason,
+  type StoryRecommendation,
   type StorySetView,
+  type SwitchResult,
+  type TaskFocus,
+  type TaskFocusDirect,
   type Track,
   type TrackChange,
   type TriageHistory,
@@ -59,6 +74,11 @@ import {
  *   A decision is pinned by the version's sha256 instead; the server refuses any other field.
  * - A model draft gets 155 s (one bounded provider call); everything else keeps the 15 s default.
  * - POST /triage takes no Idempotency-Key (the route reads none), so none is sent.
+ * - WS15 step B: the switch (POST /specs/switch) is a creating write and carries a key; the story
+ *   actions (intent gap, keep acceptance) send `expected_revision` and no key; the patch-series
+ *   preview and download get the 120 s download deadline, and the download only hands a file to
+ *   the person (Builder applies it to no repository). New fields of existing views are kept only
+ *   when the server sent them, so every step A object stays exactly as it was (REQ-35).
  */
 
 const BASE = '/specs';
@@ -140,6 +160,8 @@ function list<T>(value: unknown, read: (item: Json) => T | null): T[] {
   }
   return out;
 }
+/** The server sent this key (whatever its value): step B's fields are added only then (REQ-35). */
+const has = (value: Json, key: string) => Object.prototype.hasOwnProperty.call(value, key);
 
 export const isTrack = (value: unknown): value is Track => (TRACKS as readonly unknown[]).includes(value);
 export const isKind = (value: unknown): value is ArtifactKind => (ARTIFACT_KINDS as readonly unknown[]).includes(value);
@@ -194,6 +216,21 @@ export function normalizeTriage(raw: unknown): TriageView | null {
   };
 }
 
+/** The step B switches the server sent: each known key whose value is a boolean, a finite number or a string. */
+function policyOf(raw: Json): SpecPolicy {
+  const policy: SpecPolicy = {};
+  for (const key of SPEC_POLICY_KEYS) {
+    const item = raw[key];
+    if (typeof item === 'boolean' || typeof item === 'string' || (typeof item === 'number' && Number.isFinite(item))) policy[key] = item;
+  }
+  return policy;
+}
+
+const deviationOf = (value: Json): PolicyDeviation | null =>
+  typeof value.setting === 'string' && typeof value.value === 'string' && typeof value.text === 'string' && value.text.trim()
+    ? { setting: value.setting, value: value.value, text: value.text }
+    : null;
+
 /** GET /specs/config as the server sent it: drafting is available only when it says so, without a reason. */
 export function normalizeConfig(raw: unknown): SpecConfig {
   const value = record(raw) ?? {};
@@ -201,7 +238,7 @@ export function normalizeConfig(raw: unknown): SpecConfig {
   const packet = record(value.packet) ?? {};
   const reason = reasonOf(drafting.reason);
   const available = drafting.available === true && !reason;
-  return {
+  const config: SpecConfig = {
     enabled: value.enabled === true,
     drafting: {
       available,
@@ -211,6 +248,12 @@ export function normalizeConfig(raw: unknown): SpecConfig {
     packet: { soft: num(packet.soft), hard: num(packet.hard) },
     rules_version: str(value.rules_version),
   };
+  // WS15 step B (A-7, A-26 CR-18): only when the server sent them, so an older server's config
+  // stays exactly as it was.
+  const policy = record(value.policy);
+  if (policy) config.policy = policyOf(policy);
+  if (Array.isArray(value.policy_deviations)) config.policy_deviations = list(value.policy_deviations, deviationOf);
+  return config;
 }
 
 const approvalOf = (value: Json): ApprovalView | null =>
@@ -313,21 +356,54 @@ export function normalizeReadiness(raw: unknown): Readiness {
   return { verdict: text(value.verdict) || 'unknown', findings: list(value.findings, findingOf), waves: wavesOf(value.waves) };
 }
 
-const storyOf = (value: Json): StoryEntry | null =>
-  typeof value.key === 'string'
+/** One planned stack entry (a string story key); it is satisfied only when the server says so. */
+const stackEntryOf = (value: Json): PlannedStackEntry | null =>
+  typeof value.story_key === 'string'
     ? {
-        key: value.key,
-        title: text(value.title),
-        status: text(value.status) || 'unknown',
+        story_key: value.story_key,
+        epic_key: text(value.epic_key),
         run_id: str(value.run_id),
-        run_status: str(value.run_status),
-        wave: num(value.wave),
-        depends_on: strings(value.depends_on),
-        size: text(value.size),
-        risk: text(value.risk),
-        packet_tokens: num(value.packet_tokens),
+        status: text(value.status) || 'not_started',
+        satisfied: value.satisfied === true,
       }
     : null;
+
+/** A planned stack: null when the server says there is none; anything but a list fails closed as `[]`. */
+const stackOf = (raw: unknown): PlannedStackEntry[] | null => (raw === null ? null : list(raw, stackEntryOf));
+
+/** A story's reason in the server's words; `detail` (a person's text) only when sent. */
+function storyReasonOf(raw: unknown): StoryReason | null {
+  const value = record(raw);
+  if (!value || typeof value.text !== 'string' || !value.text.trim()) return null;
+  const reason: StoryReason = { code: text(value.code), text: value.text };
+  if (typeof value.detail === 'string') reason.detail = value.detail;
+  return reason;
+}
+
+function storyOf(value: Json): StoryEntry | null {
+  if (typeof value.key !== 'string') return null;
+  const entry: StoryEntry = {
+    key: value.key,
+    title: text(value.title),
+    status: text(value.status) || 'unknown',
+    run_id: str(value.run_id),
+    run_status: str(value.run_status),
+    wave: num(value.wave),
+    depends_on: strings(value.depends_on),
+    size: text(value.size),
+    risk: text(value.risk),
+    packet_tokens: num(value.packet_tokens),
+  };
+  // WS15 step B (A-6, D-B35): each field only when the server sent its key. `satisfied` only as a
+  // boolean (the board then falls back to the status) and `dependency_notes` only as a string.
+  if (typeof value.satisfied === 'boolean') entry.satisfied = value.satisfied;
+  if (has(value, 'reason')) entry.reason = storyReasonOf(value.reason);
+  if (has(value, 'evidence_origin')) entry.evidence_origin = str(value.evidence_origin);
+  if (has(value, 'review_decision')) entry.review_decision = str(value.review_decision);
+  if (has(value, 'stack')) entry.stack = stackOf(value.stack);
+  if (typeof value.dependency_notes === 'string') entry.dependency_notes = value.dependency_notes;
+  return entry;
+}
 
 const droppedOf = (value: Json): DroppedEntry | null =>
   typeof value.key === 'string' ? { key: value.key, reason: text(value.reason), status: text(value.status) || 'dropped' } : null;
@@ -377,6 +453,57 @@ function countsOf(raw: unknown): SpecCounts | null {
   };
 }
 
+const spineQuestionOf = (value: Json): SpineQuestion | null =>
+  typeof value.id === 'string' && typeof value.text === 'string'
+    ? {
+        id: value.id,
+        source: text(value.source),
+        text: value.text,
+        blocking: value.blocking === true,
+        answered: value.answered === true,
+      }
+    : null;
+const spineDecisionOf = (value: Json): SpineDecision | null =>
+  typeof value.id === 'string' ? { id: value.id, title: text(value.title), status: text(value.status) } : null;
+
+/** The spine (A-6): the approved open questions and decisions; empty lists for anything but a record. */
+function spineOf(raw: unknown): { questions: SpineQuestion[]; decisions: SpineDecision[] } {
+  const value = record(raw);
+  if (!value) return { questions: [], decisions: [] };
+  return { questions: list(value.questions, spineQuestionOf), decisions: list(value.decisions, spineDecisionOf) };
+}
+
+/** The done gate's coverage (A-10); a missing or malformed one does not apply. */
+function coverageOf(raw: unknown): SpecCoverage {
+  const value = record(raw);
+  if (!value) return { applies: false, accepted: 0, total: 0, text: null, missing_epics: [], stale_sets: [], old_plan_stories: [] };
+  const coverage: SpecCoverage = {
+    applies: value.applies === true,
+    accepted: count(value.accepted),
+    total: count(value.total),
+    text: typeof value.text === 'string' && value.text.trim() ? value.text : null,
+    missing_epics: strings(value.missing_epics),
+    stale_sets: strings(value.stale_sets),
+    old_plan_stories: strings(value.old_plan_stories),
+  };
+  // A-26 CR-7: only when the server sent the key.
+  if (has(value, 'removed_epics'))
+    coverage.removed_epics = list(value.removed_epics, (item) => ({ epic_key: text(item.epic_key), stories: count(item.stories) }));
+  return coverage;
+}
+
+/** A focus-monitor notice for one story (codes only): a string story key and run id. */
+const storyRecommendationOf = (value: Json): StoryRecommendation | null =>
+  typeof value.story_key === 'string' && typeof value.run_id === 'string'
+    ? {
+        story_key: value.story_key,
+        epic_key: text(value.epic_key),
+        run_id: value.run_id,
+        actions: strings(value.actions),
+        codes: strings(value.codes),
+      }
+    : null;
+
 /** The state view (spec-state/1.0) as the server sent it; null without a spec id. */
 export function normalizeState(raw: unknown): SpecState | null {
   const value = record(raw);
@@ -397,7 +524,7 @@ export function normalizeState(raw: unknown): SpecState | null {
     updated_at: str(spec.updated_at),
   };
   if (typeof spec.plan_current === 'boolean') summary.plan_current = spec.plan_current;
-  return {
+  const state: SpecState = {
     schema_version: text(value.schema_version),
     as_of: str(value.as_of),
     task: {
@@ -419,6 +546,11 @@ export function normalizeState(raw: unknown): SpecState | null {
     counts: countsOf(value.counts),
     model_call_estimate: estimateOf(value.model_call_estimate),
   };
+  // WS15 step B (A-6, A-10, A-13): only when the server sent the key, so a step A state stays as it was.
+  if (has(value, 'spine')) state.spine = spineOf(value.spine);
+  if (has(value, 'coverage')) state.coverage = coverageOf(value.coverage);
+  if (has(value, 'recommendations')) state.recommendations = list(value.recommendations, storyRecommendationOf);
+  return state;
 }
 
 function attemptOf(raw: unknown): DraftAttempt {
@@ -488,7 +620,7 @@ export function normalizePacket(raw: unknown): StoryPacket {
 /** GET .../prefill as the server sent it; its blockers are the server's words. */
 export function normalizePrefill(raw: unknown): StoryPrefill {
   const value = record(raw) ?? {};
-  return {
+  const form: StoryPrefill = {
     task_id: text(value.task_id),
     story_key: text(value.story_key),
     goal: text(value.goal),
@@ -498,6 +630,118 @@ export function normalizePrefill(raw: unknown): StoryPrefill {
     packet_sha256: text(value.packet_sha256),
     tokens: num(value.tokens),
     blockers: list(value.blockers, blockerOf),
+  };
+  // WS15 step B (A-6): the planned stack and the server's text, only when it sent one.
+  const stack = record(value.stack);
+  if (stack && Array.isArray(stack.runs)) form.stack = { runs: list(stack.runs, stackEntryOf), text: text(stack.text) };
+  return form;
+}
+
+// ------------------------------------------------------------------ WS15 step B readers (always every key)
+
+const taskSignalOf = (value: Json): { code: string; text: string } | null =>
+  typeof value.code === 'string' && typeof value.text === 'string' ? { code: value.code, text: value.text } : null;
+
+function taskDirectOf(raw: unknown): TaskFocusDirect | null {
+  const value = record(raw);
+  if (!value || typeof value.run_id !== 'string') return null;
+  return {
+    run_id: value.run_id,
+    recommendation: focusRecommendationOf(value.recommendation),
+    suggested_reason: str(value.suggested_reason),
+    signals: list(value.signals, taskSignalOf),
+    decision: focusDecisionOf(value.decision),
+    spec_status: value.spec_status === 'abandoned' ? 'abandoned' : null,
+  };
+}
+
+/**
+ * GET /specs/focus?task_id= as the server sent it (A-13). A missing or malformed value never reads
+ * as enabled, recommended or decided.
+ */
+export function normalizeTaskFocus(raw: unknown): TaskFocus {
+  const value = record(raw) ?? {};
+  return {
+    enabled: value.enabled === true,
+    rules_version: str(value.rules_version),
+    direct: taskDirectOf(value.direct),
+    stories: list(value.stories, storyRecommendationOf),
+  };
+}
+
+const storyRefOf = (value: Json): { story_key: string; epic_key: string } | null =>
+  typeof value.story_key === 'string' ? { story_key: value.story_key, epic_key: text(value.epic_key) } : null;
+
+/** GET .../artifacts/{aid}/impact as the server sent it (A-14, A-26 CR-2 and CR-7). */
+export function normalizeImpact(raw: unknown): ImpactView {
+  const value = record(raw) ?? {};
+  const ids = record(value.ids) ?? {};
+  const stories = record(value.stories) ?? {};
+  const replaces = record(value.replaces);
+  return {
+    schema: text(value.schema),
+    artifact_id: text(value.artifact_id),
+    kind: text(value.kind),
+    epic_key: text(value.epic_key),
+    version: count(value.version),
+    status: text(value.status),
+    replaces: replaces && typeof replaces.id === 'string' ? { id: replaces.id, version: count(replaces.version) } : null,
+    ids: { added: strings(ids.added), changed: strings(ids.changed), removed: strings(ids.removed), sections: strings(ids.sections) },
+    stories: {
+      intent_changed: list(stories.intent_changed, storyRefOf),
+      needs_refresh: list(stories.needs_refresh, (item) =>
+        typeof item.story_key === 'string'
+          ? { story_key: item.story_key, run_id: text(item.run_id), stops_with: text(item.stops_with) }
+          : null,
+      ),
+      reverify: list(stories.reverify, (item) =>
+        typeof item.story_key === 'string' ? { story_key: item.story_key, run_id: text(item.run_id), reason: text(item.reason) } : null,
+      ),
+      removed_with_epic: list(stories.removed_with_epic, storyRefOf),
+      stale: strings(stories.stale),
+    },
+    note: text(value.note),
+    computed_at: str(value.computed_at),
+  };
+}
+
+type PreviewPatch = PatchPreview['patches'][number];
+const patchOf = (value: Json): PreviewPatch | null =>
+  typeof value.story_key === 'string' && typeof value.run_id === 'string'
+    ? {
+        n: count(value.n),
+        story_key: value.story_key,
+        epic_key: text(value.epic_key),
+        run_id: value.run_id,
+        evidence_origin: str(value.evidence_origin),
+        files: list(value.files, (file) => (typeof file.path === 'string' ? { path: file.path, action: text(file.action) } : null)),
+      }
+    : null;
+
+/**
+ * GET /specs/{id}/patch-series as the server sent it (A-15): a missing or malformed value never
+ * reads as enabled, `crlf` is true only when the server says so, and the left-out stories keep
+ * the server's code and text.
+ */
+export function normalizePatchPreview(raw: unknown): PatchPreview {
+  const value = record(raw) ?? {};
+  return {
+    schema: text(value.schema),
+    enabled: value.enabled === true,
+    default_format: value.default_format === 'diff' ? 'diff' : 'mbox',
+    repository_id: str(value.repository_id),
+    commit: str(value.commit),
+    patches: list(value.patches, patchOf),
+    already_present: list(value.already_present, (item) =>
+      typeof item.story_key === 'string' ? { story_key: item.story_key, run_id: text(item.run_id) } : null,
+    ),
+    left_out: list(value.left_out, (item) =>
+      typeof item.story_key === 'string' ? { story_key: item.story_key, code: text(item.code), text: text(item.text) } : null,
+    ),
+    crlf: value.crlf === true,
+    bytes: count(value.bytes),
+    max_bytes: num(value.max_bytes),
+    apply_note: str(value.apply_note),
   };
 }
 
@@ -608,6 +852,31 @@ export async function prefill(specId: string, storyKey: string): Promise<StoryPr
 export async function stateMarkdown(specId: string): Promise<string> {
   const blob = await apiBlobRequest(`${specPath(specId)}/state?format=markdown`, { headers: { Accept: 'text/markdown' } });
   return blob.text();
+}
+
+/**
+ * GET /specs/focus?task_id= (WS15 step B, A-13): the focus monitor's notices for the Spec tab, with
+ * counts and no path. A recommendation only: reading it writes nothing.
+ */
+export async function taskFocus(taskId: string, signal?: AbortSignal): Promise<TaskFocus> {
+  return normalizeTaskFocus(await apiRequest<unknown>(`${BASE}/focus?task_id=${enc(taskId)}`, { signal }));
+}
+
+/** GET /specs/{id}/artifacts/{aid}/impact (A-14): what an approved or superseded version changed; it changes nothing. */
+export async function impact(specId: string, artifactId: string): Promise<ImpactView> {
+  return normalizeImpact(await apiRequest<unknown>(`${versionPath(specId, artifactId)}/impact`));
+}
+
+/**
+ * GET /specs/{id}/patch-series[?story_key=] (A-15): what a download would hold, built from the
+ * pinned commit, so it gets the download deadline. Its refusals (404, 409
+ * patch_repositories_differ, 503 feature_disabled) reach the caller as the server's ApiError.
+ */
+export async function patchPreview(specId: string, storyKey?: string): Promise<PatchPreview> {
+  const search = storyKey ? `?story_key=${enc(storyKey)}` : '';
+  return normalizePatchPreview(
+    await apiRequest<unknown>(`${specPath(specId)}/patch-series${search}`, { timeoutMs: DOWNLOAD_TIMEOUT_MS }),
+  );
 }
 
 /** The largest page GET /specs/{id}/events gives (the server's EVENTS_MAX). */
@@ -743,4 +1012,79 @@ export async function modelDraft(
   );
   const value = record(raw) ?? {};
   return { attempt: attemptOf(value.attempt), artifact: normalizeVersion(value.artifact) };
+}
+
+// ------------------------------------------------------------------ WS15 step B writes
+
+/**
+ * POST /specs/switch with an Idempotency-Key (A-13): a task editor's one confirmation for a Direct
+ * run the focus monitor recommends a spec for, with the person's reason; for light or full it also
+ * starts the spec. Never automatic (INV-5). The key's identity is the task, the run and the track;
+ * a lost answer or a non-final 5xx keeps it, so a retry reads the stored result (200).
+ */
+export async function switchTrack({
+  taskId,
+  runId,
+  track,
+  reason,
+}: {
+  taskId: string;
+  runId: string;
+  track: Track;
+  reason: string;
+}): Promise<SwitchResult> {
+  const id = await identity('switch', taskId, runId, track);
+  const value = record(await keyed(id, (key) => post(`${BASE}/switch`, { task_id: taskId, run_id: runId, track, reason }, { key }))) ?? {};
+  const triage = normalizeTriage(value.triage);
+  if (!triage) throw new Error(UNREADABLE_ANSWER);
+  return { triage, spec: normalizeState(value.spec) };
+}
+
+/**
+ * POST /specs/{id}/stories/{key}/intent-gap with the spec's expected_revision (A-7): a task editor
+ * reports that an approved story asks for the wrong thing, with a reason of 5 to 600 characters.
+ * No Idempotency-Key (the route reads none; the revision guards a repeat).
+ */
+export async function reportIntentGap(
+  spec: RevisionRef,
+  storyKey: string,
+  { reason, runId }: { reason: string; runId?: string },
+): Promise<SpecState> {
+  const body: Json = { expected_revision: spec.revision, reason };
+  if (runId) body.run_id = runId;
+  return stateOrThrow(await post(`${specPath(spec.id)}/stories/${enc(storyKey)}/intent-gap`, body));
+}
+
+/**
+ * POST /specs/{id}/stories/{key}/keep-acceptance with the spec's expected_revision (A-7): a task
+ * editor keeps an acceptance without a new run, with a reason; the server decides whether it may
+ * (409 keep_not_allowed, story_not_reverify). It stays labelled "not re-verified". No key.
+ */
+export async function keepAcceptance(spec: RevisionRef, storyKey: string, reason: string): Promise<SpecState> {
+  return stateOrThrow(
+    await post(`${specPath(spec.id)}/stories/${enc(storyKey)}/keep-acceptance`, { expected_revision: spec.revision, reason }),
+  );
+}
+
+/**
+ * POST /specs/{id}/patch-series (A-15): the accepted stories as a patch series (mbox, for git am)
+ * or a combined diff (for git apply), saved as a local file under the server's name rule and
+ * returned. Builder applies it to no repository. No Idempotency-Key: the route reads none and
+ * records one audit event per download.
+ */
+export async function downloadPatches(
+  specId: string,
+  { format, storyKey }: { format: 'mbox' | 'diff'; storyKey?: string },
+  save: (blob: Blob, filename: string) => void = saveBlob,
+): Promise<string> {
+  const blob = await apiBlobRequest(`${specPath(specId)}/patch-series`, {
+    method: 'POST',
+    body: JSON.stringify({ format, story_key: storyKey ?? null }),
+    headers: { Accept: '*/*' },
+    timeoutMs: DOWNLOAD_TIMEOUT_MS,
+  });
+  // apiBlobRequest returns no headers, so the name follows the server's rule (patches.filename).
+  const name = safeDownloadName(`spec-${specId.slice(0, 8)}-${storyKey ?? 'stories'}.${format}`);
+  save(blob, name);
+  return name;
 }

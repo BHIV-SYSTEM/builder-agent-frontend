@@ -278,7 +278,9 @@ it('separates owner and reviewer waits in the status tone and keeps the register
   expect(statusTone('inspected')).toEqual({text: 'text-amber-300', waitsOn: 'owner'});
   expect(statusTone('completed_pending_review')).toEqual({text: 'text-amber-300', waitsOn: 'reviewer'});
   expect(statusTone('running')).toEqual({text: 'text-surface-200', waitsOn: 'builder'});
-  expect(statusTone('accepted_local_review')).toEqual({text: 'text-emerald-300', waitsOn: null});
+  expect(statusTone('accepted_local_review')).toEqual({text: 'text-surface-200', waitsOn: null});
+  expect(statusTone('accepted_local_review', 'actual_container_execution')).toEqual({text: 'text-emerald-300', waitsOn: null});
+  expect(statusTone('accepted_local_review', 'offline_test_double')).toEqual({text: 'text-amber-300', waitsOn: null});
   for (const status of ['test_failed', 'timed_out', 'blocked', 'cancelled', 'rejected', 'revision_requested']) expect(statusTone(status).text).toBe('text-rose-300');
   for (const status of CODING_RUN_STATUSES) expect(statusTone(status).text).not.toMatch(/brand/);
   // The turn band's title says whose hands the run is in.

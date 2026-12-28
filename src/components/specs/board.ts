@@ -53,6 +53,20 @@ export function storyStatuses(sets: Pick<StorySetView, 'stories'>[]): Record<str
   return statuses;
 }
 
+/**
+ * WS15 step B (A-18, D-B35): whether stories that depend on each story may start, by key across
+ * every story set: the server's `satisfied` when it sent one (an accepted run on the test double
+ * may be satisfied, a re-verify story is not), else today's rule (accepted). A later repeat wins,
+ * as in storyStatuses and in the server's map.
+ */
+export function storySatisfied(sets: Pick<StorySetView, 'stories'>[]): Record<string, boolean> {
+  const satisfied: Record<string, boolean> = {};
+  for (const set of sets)
+    for (const story of set.stories)
+      satisfied[story.key] = typeof story.satisfied === 'boolean' ? story.satisfied : story.status === 'accepted';
+  return satisfied;
+}
+
 /** The coding intake for one story: `/coding?task=<id>&story=<key>`. */
 export const storyRunPath = (taskId: string, storyKey: string) =>
   `/coding?task=${encodeURIComponent(taskId)}&story=${encodeURIComponent(storyKey)}`;
@@ -68,10 +82,40 @@ export const START_ARCHIVED = 'Restore the archived task first.';
 export const dependencyNotAcceptedText = (key: string) =>
   `Story ${key} has no accepted run of its current content with real evidence on this repository yet.`;
 
+/** WS15 step B (A-6): the server's blocker of a story with a reported intent gap (`story_intent_gap`). */
+export const STORY_INTENT_GAP_TEXT =
+  'A person reported an intent gap on this story. Change it in a new approved stories version before starting a run.';
+/** A-6 `dependency_intent_gap`: a planned dependency with a reported intent gap. */
+export const dependencyIntentGapText = (key: string) =>
+  `Story ${key} has a reported intent gap. Change it in a new approved stories version first.`;
+/** A-6 `dependency_reverify`: a planned dependency that must be verified again. */
+export const dependencyReverifyText = (key: string) =>
+  `Story ${key} must be verified again before stories that depend on it start (its approved intent or its base changed).`;
+
+/**
+ * The server's blocker of a planned dependency that is not satisfied, by its status (backend
+ * `dependency_blocker`): an intent gap, a re-verify, or else D-A16's `dependency_not_accepted`
+ * (`not_started` included).
+ */
+export function dependencyBlocker(key: string, status: string): PrefillBlocker {
+  if (status === 'intent_gap') return { code: 'dependency_intent_gap', text: dependencyIntentGapText(key) };
+  if (status === 'reverify') return { code: 'dependency_reverify', text: dependencyReverifyText(key) };
+  return { code: 'dependency_not_accepted', text: dependencyNotAcceptedText(key) };
+}
+
 /**
  * Why a story run cannot start, in order: who may start one, an archived task, then the server's
  * prefill rules (the spec is abandoned; the stories or the requirements are not approved; readiness
- * fails; the spec is stale; the packet is over the hard cap; a dependency is not accepted).
+ * fails; the spec is stale; the packet is over the hard cap; the story has a reported intent gap; a
+ * dependency is not satisfied).
+ *
+ * WS15 step B (A-26 CR-12, D-B57, D-B82): a call without `satisfied`, for a story with a step A
+ * status and no planned stack (every step A call and answer), gets today's result. With a planned
+ * stack (the server sends a list, possibly empty, while stacking is on), every unsatisfied entry of
+ * the closure blocks with its status's text, and so does every `depends_on` key the closure does
+ * not hold, so the board never offers Start where the server refuses. Without one, a dependency
+ * blocks unless `satisfied` (else its accepted status) says otherwise, with D-A16's text, as the
+ * server's prefill does with stacking off.
  */
 export function startBlockers({
   set,
@@ -79,14 +123,17 @@ export function startBlockers({
   spec,
   hardCap,
   statuses,
+  satisfied,
   canEdit,
   archived,
 }: {
   set: Pick<StorySetView, 'stories_status' | 'stale' | 'readiness'>;
-  story: Pick<StoryEntry, 'packet_tokens' | 'depends_on'>;
+  story: Pick<StoryEntry, 'packet_tokens' | 'depends_on'> & Partial<Pick<StoryEntry, 'status' | 'stack'>>;
   spec: Pick<SpecSummary, 'status'>;
   hardCap: number | null;
   statuses: Record<string, string>;
+  /** WS15 step B: each story's `satisfied` (storySatisfied); a key it lacks falls back to its status. */
+  satisfied?: Record<string, boolean>;
   canEdit: boolean;
   archived: boolean;
 }): PrefillBlocker[] {
@@ -107,8 +154,20 @@ export function startBlockers({
       code: 'packet_over_hard_cap',
       text: `The story packet is about ${story.packet_tokens} tokens, over the hard cap of ${hardCap}.`,
     });
-  for (const key of story.depends_on)
-    if (statuses[key] !== 'accepted') blockers.push({ code: 'dependency_not_accepted', text: dependencyNotAcceptedText(key) });
+  // WS15 step B: before every dependency blocker, whatever the mode.
+  if (story.status === 'intent_gap') blockers.push({ code: 'story_intent_gap', text: STORY_INTENT_GAP_TEXT });
+  if (Array.isArray(story.stack)) {
+    for (const entry of story.stack) if (entry.satisfied !== true) blockers.push(dependencyBlocker(entry.story_key, entry.status));
+    const planned = new Set(story.stack.map((entry) => entry.story_key));
+    for (const key of story.depends_on)
+      if (!planned.has(key)) blockers.push({ code: 'dependency_not_accepted', text: dependencyNotAcceptedText(key) });
+  } else {
+    for (const key of story.depends_on) {
+      const ready =
+        satisfied && Object.prototype.hasOwnProperty.call(satisfied, key) ? satisfied[key] === true : statuses[key] === 'accepted';
+      if (!ready) blockers.push({ code: 'dependency_not_accepted', text: dependencyNotAcceptedText(key) });
+    }
+  }
   return blockers;
 }
 

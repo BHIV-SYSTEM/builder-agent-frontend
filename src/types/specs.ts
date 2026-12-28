@@ -36,6 +36,12 @@ export const DRAFT_DOUBLE_PROVIDER = 'offline-test-double';
  * evidence and accepted by its distinct reviewer (REQ-24), and only for the story's current approved
  * content (D-A13). `changed_since_accepted`: the only accepted run implemented older approved
  * content of the story, so it must run again; it is not accepted.
+ *
+ * WS15 step B (A-6, D-B35) adds five statuses, none of them accepted: `needs_refresh` (an open run
+ * started from content that changed since), `reverify` (accepted, but its approved intent or its
+ * stacked base changed), `intent_gap` (a person reported that the story asks for the wrong thing),
+ * `accepted_kept` (a task editor kept the acceptance without a new run: not re-verified) and
+ * `accepted_on_double` (accepted on the offline test double: no container ran).
  */
 export const STORY_STATUSES = [
   'not_ready',
@@ -49,6 +55,11 @@ export const STORY_STATUSES = [
   'accepted',
   'changed_since_accepted',
   'dropped',
+  'needs_refresh',
+  'reverify',
+  'intent_gap',
+  'accepted_kept',
+  'accepted_on_double',
 ] as const;
 export type StoryStatus = (typeof STORY_STATUSES)[number];
 
@@ -208,6 +219,45 @@ export interface TriageOverride { track: Track; reason: string }
 /** Why a capability is off, in the server's exact words. */
 export interface SpecReason { code: string; text: string }
 
+/**
+ * The 25 step B switches GET /specs/config reports under `policy` (A-7, REQ-29), in the server's
+ * order (backend app/specs/story_actions.py POLICY_SETTINGS): each setting's name without `SPEC_`,
+ * in lower case.
+ */
+export const SPEC_POLICY_KEYS = [
+  'stacked_base',
+  'stack_run_choice',
+  'stack_max_bytes',
+  'stack_foreign_runs',
+  'stack_evidence',
+  'packet_dependency_notes',
+  'unordered_overlap',
+  'focus_monitor',
+  'switch_template',
+  'stop_on_packet_change',
+  'reverify_on_intent_change',
+  'reverify_on_base_change',
+  'reverify_policy',
+  'intent_gap_reporters',
+  'done_gate',
+  'drop_needs_reason',
+  'done_epics',
+  'done_plan_rule',
+  'done_lists_stories',
+  'patch_export',
+  'patch_default_format',
+  'patch_index_lines',
+  'patch_max_bytes',
+  'patch_author',
+  'patch_exporters',
+] as const;
+export type SpecPolicyKey = (typeof SPEC_POLICY_KEYS)[number];
+/** Each switch's current value on the server (booleans, the two byte limits and strings). */
+export type SpecPolicy = Partial<Record<SpecPolicyKey, boolean | number | string>>;
+
+/** An operator-only deviation from a binding decision that a switch makes (A-26 CR-18). */
+export interface PolicyDeviation { setting: string; value: string; text: string }
+
 /** GET /specs/config. */
 export interface SpecConfig {
   enabled: boolean;
@@ -218,6 +268,10 @@ export interface SpecConfig {
   };
   packet: { soft: number | null; hard: number | null };
   rules_version: string | null;
+  /** WS15 step B: the server's switches (absent on an older server). */
+  policy?: SpecPolicy;
+  /** WS15 step B (A-26 CR-18): `[]` by default; one item while SPEC_DONE_GATE=one_verified_run. */
+  policy_deviations?: PolicyDeviation[];
 }
 
 // ------------------------------------------------------------------ versions and the state view
@@ -328,6 +382,24 @@ export interface Readiness {
   waves: Waves;
 }
 
+/**
+ * Why a story has its status, in the server's words (A-6): `text` is Builder's fixed text and
+ * `detail`, when sent, a person's reason (inert text).
+ */
+export interface StoryReason { code: string; text: string; detail?: string }
+
+/**
+ * One story of a planned stack (A-6): a transitive dependency in global order, the run its
+ * dependents stack (or null) and whether it is satisfied. `status` may be `not_started`.
+ */
+export interface PlannedStackEntry {
+  story_key: string;
+  epic_key: string;
+  run_id: string | null;
+  status: string;
+  satisfied: boolean;
+}
+
 export interface StoryEntry {
   key: string;
   title: string;
@@ -340,6 +412,18 @@ export interface StoryEntry {
   risk: string;
   /** The packet estimate, or null before the requirements are approved. */
   packet_tokens: number | null;
+  // WS15 step B (A-6, D-B35): every field below is absent on an older server.
+  /** Whether stories that depend on this one may start (the server's rule; never read from a missing value). */
+  satisfied?: boolean;
+  reason?: StoryReason | null;
+  /** The status run's stored completion origin (`actual_container_execution`, `offline_test_double`). */
+  evidence_origin?: string | null;
+  /** The status run's stored review decision. */
+  review_decision?: string | null;
+  /** The planned stack while stacking is on and the story has dependencies (possibly `[]`); null otherwise. */
+  stack?: PlannedStackEntry[] | null;
+  /** A-26 CR-24: `facts`, `status_only` or `status_only_over_cap`. */
+  dependency_notes?: string;
 }
 
 export interface DroppedEntry { key: string; reason: string; status: 'dropped' | string }
@@ -382,6 +466,42 @@ export interface SpecCounts {
   stories_by_status: Record<string, number>;
 }
 
+/** One open question of the approved requirements or (full track) brief (A-6, the spine). */
+export interface SpineQuestion {
+  id: string;
+  source: 'requirements' | 'brief' | string;
+  text: string;
+  blocking: boolean;
+  answered: boolean;
+}
+/** One decision of the approved architecture (full track; A-6, the spine). */
+export interface SpineDecision { id: string; title: string; status: string }
+
+/**
+ * What the done gate counts now (A-10). `text` is the gate's text without a final full stop, or
+ * null while the gate does not apply.
+ */
+export interface SpecCoverage {
+  applies: boolean;
+  accepted: number;
+  total: number;
+  text: string | null;
+  missing_epics: string[];
+  /** A-26 CR-7: the epics the approved requirements no longer name, with their approved stories. */
+  removed_epics?: { epic_key: string; stories: number }[];
+  stale_sets: string[];
+  old_plan_stories: string[];
+}
+
+/** A focus-monitor notice for one story's run (A-13): codes only, never model text. */
+export interface StoryRecommendation {
+  story_key: string;
+  epic_key: string;
+  run_id: string;
+  actions: string[];
+  codes: string[];
+}
+
 /** The state view (spec-state/1.0) the panel shows (A-11). */
 export interface SpecState {
   schema_version: string;
@@ -404,6 +524,10 @@ export interface SpecState {
   next_actions: string[];
   counts?: SpecCounts | null;
   model_call_estimate?: ModelCallEstimate | null;
+  // WS15 step B: absent on an older server.
+  spine?: { questions: SpineQuestion[]; decisions: SpineDecision[] };
+  coverage?: SpecCoverage;
+  recommendations?: StoryRecommendation[];
 }
 
 // ------------------------------------------------------------------ requests and answers
@@ -504,4 +628,136 @@ export interface StoryPrefill {
   packet_sha256: string;
   tokens: number | null;
   blockers: PrefillBlocker[];
+  /** WS15 step B (A-6): sent only with a non-empty planned stack; `text` is the server's. */
+  stack?: { runs: PlannedStackEntry[]; text: string };
+}
+
+// ------------------------------------------------------------------ WS15 step B: the focus monitor (A-13)
+
+/**
+ * One signal that fired, with Builder's fixed text. The run view's text may name paths; the Spec
+ * tab's never does. `threshold` is null for `public_interface` and `task_plan_truncated`.
+ */
+export interface FocusSignal {
+  code: string;
+  value: number | boolean | null;
+  threshold: number | null;
+  text: string;
+}
+
+/** The monitor's recommendation: a notice only (a story run's `track` is null). */
+export interface FocusRecommendation {
+  action: 'switch_track' | 'split_story' | 'change_spec' | string;
+  track: 'light' | 'full' | null;
+  text: string;
+}
+
+/** A person's recorded decision on a run's recommendation (the triage decision it made). */
+export interface FocusDecision {
+  triage_id: string;
+  final_track: string;
+  reason: string | null;
+  created_by: string;
+  created_at: string | null;
+}
+
+/**
+ * GET /coding/runs/{id}/focus (spec-focus/1). With the monitor or the spec tools off: `enabled`
+ * false, `kind` and `rules_version` null, and `reason` says why.
+ */
+export interface RunFocus {
+  schema: string;
+  enabled: boolean;
+  rules_version: string | null;
+  run_id: string;
+  kind: 'direct' | 'story' | 'none' | null;
+  applies: boolean;
+  reason: SpecReason | null;
+  recommendation: FocusRecommendation | null;
+  /** A-26 CR-13: Builder's suggested reason for the recommended track (no path), or null. */
+  suggested_reason?: string | null;
+  actions: string[];
+  signals: FocusSignal[];
+  facts: Record<string, unknown>;
+  note: string;
+  decision: FocusDecision | null;
+  spec: { id: string; status: string } | null;
+}
+
+/** The task view's newest Direct run (the Spec tab's counts-only texts). */
+export interface TaskFocusDirect {
+  run_id: string;
+  recommendation: FocusRecommendation | null;
+  /** A-26 CR-13: as in the run view. */
+  suggested_reason?: string | null;
+  signals: { code: string; text: string }[];
+  decision: FocusDecision | null;
+  spec_status: 'abandoned' | null;
+}
+
+/** GET /specs/focus?task_id= (no path in this view). `direct` is null while the task's spec is active. */
+export interface TaskFocus {
+  enabled: boolean;
+  rules_version: string | null;
+  direct: TaskFocusDirect | null;
+  stories: StoryRecommendation[];
+}
+
+/** POST /specs/switch: the person's triage decision and, for a spec track, the new spec's state. */
+export interface SwitchResult {
+  triage: TriageView;
+  spec: SpecState | null;
+}
+
+// ------------------------------------------------------------------ WS15 step B: impact and patches
+
+/** GET /specs/{id}/artifacts/{aid}/impact (spec-impact/1, A-14): computed on read, changes nothing. */
+export interface ImpactView {
+  schema: string;
+  artifact_id: string;
+  kind: string;
+  epic_key: string;
+  version: number;
+  status: string;
+  replaces: { id: string; version: number } | null;
+  ids: { added: string[]; changed: string[]; removed: string[]; sections: string[] };
+  stories: {
+    intent_changed: { story_key: string; epic_key: string }[];
+    /** A-26 CR-2: `stops_with` is `story_changed` or `stack_outdated`. */
+    needs_refresh: { story_key: string; run_id: string; stops_with: string }[];
+    /** A-26 CR-2: `reason` is the state's reason code, or `changed_since_accepted`. */
+    reverify: { story_key: string; run_id: string; reason: string }[];
+    /** A-26 CR-7: the approved stories of an epic a requirements version removed. */
+    removed_with_epic?: { story_key: string; epic_key: string }[];
+    stale: string[];
+  };
+  note: string;
+  computed_at: string | null;
+}
+
+/**
+ * GET /specs/{id}/patch-series (spec-patch-series/1, A-15): what a download would hold. Builder
+ * applies it to no repository; a patch is only a file handed to the person.
+ */
+export interface PatchPreview {
+  schema: string;
+  enabled: boolean;
+  default_format: 'mbox' | 'diff';
+  repository_id: string | null;
+  commit: string | null;
+  patches: {
+    n: number;
+    story_key: string;
+    epic_key: string;
+    run_id: string;
+    evidence_origin: string | null;
+    files: { path: string; action: string }[];
+  }[];
+  already_present: { story_key: string; run_id: string }[];
+  /** Each left-out story with the server's code and text. */
+  left_out: { story_key: string; code: string; text: string }[];
+  crlf: boolean;
+  bytes: number;
+  max_bytes: number | null;
+  apply_note: string | null;
 }

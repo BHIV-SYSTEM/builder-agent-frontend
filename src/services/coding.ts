@@ -7,9 +7,13 @@ import type {
   CodingFailureDetails,
   CodingRun,
   CodingRunSummary,
+  RunIntentGap,
   SumScriptDecision,
   SumScriptValidationResult,
 } from '../types/coding';
+// Types only: services/specs.ts imports values from this module, so a value import back from it
+// would be a cycle that fails at load time (WS15 step B, Amendment B-5).
+import type { FocusDecision, FocusRecommendation, FocusSignal, RunFocus, SpecReason } from '../types/specs';
 
 /**
  * The deadline of the local SUM-SCRIPT decision validator: the backend runs up to five sequential
@@ -130,6 +134,19 @@ export const codingApi = {
       body: JSON.stringify(body),
       timeoutMs: SUMSCRIPT_TIMEOUT_MS,
     }),
+  /**
+   * GET /coding/runs/{id}/focus (WS15 step B, A-13): the focus monitor's notice for this run. A
+   * recommendation only; reading it writes nothing and nothing changes until a person decides.
+   */
+  focus: async (runId: string, signal?: AbortSignal): Promise<RunFocus> =>
+    normalizeRunFocus(await apiRequest<unknown>(path(runId) + '/focus', { signal })),
+  /**
+   * POST /coding/runs/{id}/intent-gap (A-9): the run's story asks for the wrong thing, with the
+   * person's reason of 5 to 600 characters. The body is the reason only (the route refuses any
+   * other key) and the route reads no Idempotency-Key, so none is sent.
+   */
+  reportIntentGap: (runId: string, reason: string) =>
+    apiRequest<RunIntentGap>(path(runId) + '/intent-gap', { method: 'POST', body: JSON.stringify({ reason }) }),
 };
 
 /** The server's machine-readable error code, when it sent one. */
@@ -229,4 +246,81 @@ export function codingStatus(status: string) {
     accepted_local_review: 'Accepted in local review · BHIV validation pending',
   };
   return labels[status] || status.replace(/_/g, ' ');
+}
+
+// ------------------------------------------------------------------ WS15 step B: the focus monitor (A-13)
+// Tolerant readers of the run view. services/specs.ts reuses the recommendation and decision
+// readers for the task view (the existing import direction, Amendment B-5).
+
+type Json = Record<string, unknown>;
+const record = (value: unknown): Json | null =>
+  value && typeof value === 'object' && !Array.isArray(value) ? (value as Json) : null;
+const text = (value: unknown): string => (typeof value === 'string' ? value : '');
+const str = (value: unknown): string | null => (typeof value === 'string' ? value : null);
+const num = (value: unknown): number | null => (typeof value === 'number' && Number.isFinite(value) ? value : null);
+const kindOf = (value: unknown): RunFocus['kind'] => (value === 'direct' || value === 'story' || value === 'none' ? value : null);
+
+/** One signal with Builder's fixed text (a string code and text), or null; its value is a number or a boolean. */
+export function focusSignalOf(raw: unknown): FocusSignal | null {
+  const value = record(raw);
+  if (!value || typeof value.code !== 'string' || typeof value.text !== 'string') return null;
+  return {
+    code: value.code,
+    value: typeof value.value === 'boolean' ? value.value : num(value.value),
+    threshold: num(value.threshold),
+    text: value.text,
+  };
+}
+
+/** A recommendation only as a record with a string action and text; its track is light or full, else null. */
+export function focusRecommendationOf(raw: unknown): FocusRecommendation | null {
+  const value = record(raw);
+  if (!value || typeof value.action !== 'string' || typeof value.text !== 'string') return null;
+  return { action: value.action, track: value.track === 'light' || value.track === 'full' ? value.track : null, text: value.text };
+}
+
+/** A recorded decision only as a record with a string triage id. */
+export function focusDecisionOf(raw: unknown): FocusDecision | null {
+  const value = record(raw);
+  if (!value || typeof value.triage_id !== 'string') return null;
+  return {
+    triage_id: value.triage_id,
+    final_track: text(value.final_track),
+    reason: str(value.reason),
+    created_by: text(value.created_by),
+    created_at: str(value.created_at),
+  };
+}
+
+const focusReasonOf = (raw: unknown): SpecReason | null => {
+  const value = record(raw);
+  return value && typeof value.text === 'string' && value.text.trim() ? { code: text(value.code), text: value.text } : null;
+};
+
+/**
+ * GET /coding/runs/{id}/focus as the server sent it, always with every key of the run view. A
+ * missing or malformed value never reads as enabled, applying, recommended or decided.
+ */
+export function normalizeRunFocus(raw: unknown): RunFocus {
+  const value = record(raw) ?? {};
+  const spec = record(value.spec);
+  return {
+    schema: text(value.schema),
+    enabled: value.enabled === true,
+    rules_version: str(value.rules_version),
+    run_id: text(value.run_id),
+    kind: kindOf(value.kind),
+    applies: value.applies === true,
+    reason: focusReasonOf(value.reason),
+    recommendation: focusRecommendationOf(value.recommendation),
+    suggested_reason: str(value.suggested_reason),
+    actions: Array.isArray(value.actions) ? value.actions.filter((item): item is string => typeof item === 'string') : [],
+    signals: Array.isArray(value.signals)
+      ? value.signals.map(focusSignalOf).filter((item): item is FocusSignal => item !== null)
+      : [],
+    facts: record(value.facts) ?? {},
+    note: text(value.note),
+    decision: focusDecisionOf(value.decision),
+    spec: spec && typeof spec.id === 'string' ? { id: spec.id, status: text(spec.status) } : null,
+  };
 }
