@@ -38,8 +38,12 @@ export const SYNTHETIC_DATA_TEXT =
  * `providers` (an older server) every text stays as before.
  */
 export const providerAttestedText = (attestation: string) => `Data use confirmed: ${attestation}`;
+/**
+ * Shown only with `providers`. D-1b: "(below)" points to the synthetic rows, which limit a mark to a
+ * development or test server, as in the Gemini tier row's text.
+ */
 export const providerNotAttestedText = (short: string) =>
-  `Not confirmed — ${short} receives only what the operator marked synthetic and test-harness data; real code, task text, documents and Niyantran text are not sent.`;
+  `Not confirmed — ${short} receives only what the operator marked synthetic (below) and test-harness data; real code, task text, documents and Niyantran text are not sent.`;
 export const PROVIDER_NO_ATTESTATION_TEXT =
   'The server reports confirmed data use but no attestation text; ask the operator to record it.';
 export const PROVIDERS_DATA_USE_FOOTER =
@@ -56,8 +60,17 @@ export const PROVIDERS_CONSENT_CAVEAT_TEXT =
 export const PROVIDERS_NO_CONSENT_TEXT =
   'None. Builder sends Gemini, Claude and OpenAI no documents, Figma files or Niyantran text, except Niyantran text the operator stated is synthetic (below).';
 export const PROVIDERS_SCOPE_TEXT = 'Every Claude and OpenAI call that carries real content passes the same gate.';
+/*
+ * D-1b: a repository's synthetic mark counts only on a development or test server (a sandbox server
+ * ignores it, and its view lists no synthetic repository), and a sandbox server refuses
+ * MODEL_SYNTHETIC_DATA_CLASSES (D-1a). So on a newer server the mark's sentence and the Gemini tier's
+ * run sentence name that limit. An older server, without `providers`, predates the sandbox environment
+ * and keeps its words (D-W74).
+ */
 export const PROVIDERS_SYNTHETIC_MARK_TEXT =
-  'The operator marks a repository synthetic when its content is test material: its files and the runs written for it may reach a gated provider (Gemini, Claude, OpenAI) without its confirmation. The mark does not cover a linked task’s text or Niyantran text.';
+  'The operator marks a repository synthetic when its content is test material: its files and the runs written for it may reach a gated provider (Gemini, Claude, OpenAI) without its confirmation, but only on a development or test server. The mark does not cover a linked task’s text or Niyantran text.';
+export const PROVIDERS_NOT_ATTESTED_TEXT =
+  'Not confirmed — Gemini receives only what the operator marked synthetic (below) and test-harness data; other real code, task text, documents and Niyantran text are not sent. On a development or test server, a coding run on a synthetic repository leaves its linked task’s text and Niyantran text out unless they are marked synthetic too.';
 export const PROVIDERS_SYNTHETIC_DATA_TEXT =
   'Only on a development or test server, and only as the operator states it (MODEL_SYNTHETIC_DATA_CLASSES); Builder never infers it. Text stated synthetic may reach a gated provider (Gemini, Claude, OpenAI) without its confirmation.';
 /** The provider word of the not-confirmed text; another provider is named by its entry's name. */
@@ -149,7 +162,13 @@ export function ModelDataUseView({ state, onRetry }: { state: DataUseState; onRe
       <dl className="divide-y divide-surface-800 border-t border-surface-800">
         <Row label="Gemini tier">
           <p data-testid="data-use-attestation" className="break-words text-white">
-            {attestation ? attestedText(attestation) : newer ? NOT_ATTESTED_TEXT : NOT_ATTESTED_WHOLE_RUN_TEXT}
+            {attestation
+              ? attestedText(attestation)
+              : newer
+                ? providers
+                  ? PROVIDERS_NOT_ATTESTED_TEXT
+                  : NOT_ATTESTED_TEXT
+                : NOT_ATTESTED_WHOLE_RUN_TEXT}
           </p>
           {view.paid_tier_attested && !attestation && (
             <p className="text-amber-300">The server reports a paid tier but no attestation text; ask the operator to record it.</p>

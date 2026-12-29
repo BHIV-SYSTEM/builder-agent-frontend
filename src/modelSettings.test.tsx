@@ -19,10 +19,12 @@ import {
   ModelDataUseView,
   NO_CONSENT_TEXT,
   NOT_ATTESTED_TEXT,
+  providerNotAttestedText,
   PROVIDERS_CONSENT_CAVEAT_TEXT,
   PROVIDERS_CONSENT_LABEL,
   PROVIDERS_DATA_USE_FOOTER,
   PROVIDERS_NO_CONSENT_TEXT,
+  PROVIDERS_NOT_ATTESTED_TEXT,
   PROVIDERS_SCOPE_TEXT,
   PROVIDERS_SYNTHETIC_DATA_TEXT,
   PROVIDERS_SYNTHETIC_MARK_TEXT,
@@ -467,8 +469,9 @@ describe('Model data use per provider (S-6.2 AC-2)', () => {
   it('adds a Claude and an OpenAI row after the Gemini tier and the new footer when the server sends providers', () => {
     const html = dataUseHtml({ ...DATA_USE, providers: PROVIDERS });
     const shown = text(html);
+    // "(below)" points to the synthetic rows, which say where a mark counts (D-1b).
     expect(shown).toContain(
-      'Claude (Anthropic) data useNot confirmed — Claude receives only what the operator marked synthetic and test-harness data; real code, task text, documents and Niyantran text are not sent.',
+      'Claude (Anthropic) data useNot confirmed — Claude receives only what the operator marked synthetic (below) and test-harness data; real code, task text, documents and Niyantran text are not sent.',
     );
     expect(shown).toContain('OpenAI data useData use confirmed: Reviewed by the operator on 2026-12-24');
     // No row for Gemini itself: its row stays the Gemini tier.
@@ -480,8 +483,8 @@ describe('Model data use per provider (S-6.2 AC-2)', () => {
     expect(shown).toContain(NEW_FOOTER);
     expect(PROVIDERS_DATA_USE_FOOTER).toBe(NEW_FOOTER);
     expect(shown).not.toContain('Other providers keep their own per-repository rule.');
-    // The Gemini texts stay as they were.
-    expect(shown).toContain(`Gemini tier${NOT_ATTESTED_TEXT}`);
+    // The Gemini texts stay as they were, except for the run sentence's development-or-test limit (D-1b).
+    expect(shown).toContain(`Gemini tier${PROVIDERS_NOT_ATTESTED_TEXT}`);
     expect(html).not.toMatch(GREEN);
   });
 
@@ -566,8 +569,9 @@ describe('Model data use per provider (S-6.2 AC-2)', () => {
     expect(shown).not.toContain(SYNTHETIC_MARK_TEXT);
     expect(shown).not.toContain(SYNTHETIC_DATA_TEXT);
     expect(shown).not.toContain('without the paid tier');
-    // The Gemini tier row keeps its own words, and the footer stays.
-    expect(shown).toContain(`Gemini tier${NOT_ATTESTED_TEXT}`);
+    // The Gemini tier row keeps its own words (its run sentence limited to a development or test server,
+    // D-1b), and the footer stays.
+    expect(shown).toContain(`Gemini tier${PROVIDERS_NOT_ATTESTED_TEXT}`);
     expect(shown).toContain(NEW_FOOTER);
   });
 
@@ -585,6 +589,53 @@ describe('Model data use per provider (S-6.2 AC-2)', () => {
     );
     expect(none).not.toContain(NO_CONSENT_TEXT);
     expect(none).not.toContain(PROVIDERS_CONSENT_CAVEAT_TEXT);
+  });
+
+  // D-1b (29 Dec 2026): a repository's synthetic mark counts only on a development or test server, and a
+  // sandbox server refuses MODEL_SYNTHETIC_DATA_CLASSES (D-1a). A newer server's card says so in the
+  // mark's sentence and the Gemini tier's run sentence, and the Claude and OpenAI rows point to those rows
+  // with "(below)", as the Gemini tier row does; an older server keeps its words (the next test).
+  it('limits the repository mark and the Gemini tier’s run sentence to a development or test server (D-1b)', () => {
+    expect(PROVIDERS_SYNTHETIC_MARK_TEXT).toBe(
+      'The operator marks a repository synthetic when its content is test material: its files and the runs written for it may reach a gated provider (Gemini, Claude, OpenAI) without its confirmation, but only on a development or test server. The mark does not cover a linked task’s text or Niyantran text.',
+    );
+    expect(PROVIDERS_NOT_ATTESTED_TEXT).toBe(
+      'Not confirmed — Gemini receives only what the operator marked synthetic (below) and test-harness data; other real code, task text, documents and Niyantran text are not sent. On a development or test server, a coding run on a synthetic repository leaves its linked task’s text and Niyantran text out unless they are marked synthetic too.',
+    );
+    expect(providerNotAttestedText('Claude')).toBe(
+      'Not confirmed — Claude receives only what the operator marked synthetic (below) and test-harness data; real code, task text, documents and Niyantran text are not sent.',
+    );
+    // A sandbox server's view before any provider's data use is confirmed: the mark does not count there,
+    // so the server lists no synthetic repository.
+    const html = dataUseHtml({
+      ...DATA_USE,
+      synthetic_repositories: [],
+      providers: [entry('gemini', false), entry('anthropic', false), entry('openai', false)],
+    });
+    const shown = text(html);
+    expect(shown).toContain(`Gemini tier${PROVIDERS_NOT_ATTESTED_TEXT}`);
+    expect(shown).toContain(`Claude (Anthropic) data use${providerNotAttestedText('Claude')}`);
+    expect(shown).toContain(`OpenAI data use${providerNotAttestedText('OpenAI')}`);
+    expect(shown).toContain(`Synthetic repositoriesNone marked synthetic that you can see.${PROVIDERS_SYNTHETIC_MARK_TEXT}`);
+    expect(shown).not.toContain(NOT_ATTESTED_TEXT);
+    // Every paragraph there that lets marked content reach a provider without its confirmation names those
+    // servers, or points with "(below)" to the rows that do; the list's own value lets nothing through.
+    const marked = [...html.matchAll(/<p\b[^>]*>(.*?)<\/p>/g)]
+      .map(([, inner]) => text(inner))
+      .filter((paragraph) => paragraph.includes('synthetic') && paragraph !== 'None marked synthetic that you can see.');
+    expect(marked).toEqual([
+      PROVIDERS_NOT_ATTESTED_TEXT,
+      providerNotAttestedText('Claude'),
+      providerNotAttestedText('OpenAI'),
+      PROVIDERS_NO_CONSENT_TEXT,
+      PROVIDERS_SYNTHETIC_MARK_TEXT,
+      PROVIDERS_SYNTHETIC_DATA_TEXT,
+    ]);
+    expect(marked.filter((paragraph) => !paragraph.includes('development or test server') && !paragraph.includes('(below)'))).toEqual([]);
+    // The rows "(below)" points to name those servers.
+    for (const sentence of [PROVIDERS_SYNTHETIC_MARK_TEXT, PROVIDERS_SYNTHETIC_DATA_TEXT]) {
+      expect(sentence).toContain('development or test server');
+    }
   });
 
   it('keeps an older server’s markup byte for byte (D-W74)', () => {
