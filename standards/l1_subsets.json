@@ -8,6 +8,7 @@
     "guidance": ["OWASP-WEB-A06", "API-01", "OWASP-LLM01", "OWASP-LLM06", "WA-04", "WA-13", "WA-16", "WA-37"],
     "daily_aim": ["WA-36", "WA-37"],
     "daily_eod": ["WA-36", "WA-37"],
-    "spec_draft": ["OWASP-WEB-A06", "API-01", "OWASP-LLM01", "OWASP-LLM06", "WA-04", "WA-13", "WA-16", "WA-37"]
+    "spec_draft": ["OWASP-WEB-A06", "API-01", "OWASP-LLM01", "OWASP-LLM06", "WA-04", "WA-13", "WA-16", "WA-37"],
+    "review_report": ["OWASP-WEB-A01", "OWASP-WEB-A05", "OWASP-WEB-A06", "OWASP-WEB-A10", "API-01", "API-03", "API-05", "OWASP-LLM01", "OWASP-LLM05", "OWASP-LLM06", "OWASP-LLM09", "OWASP-AGENT-01", "OWASP-AGENT-05", "OWASP-AGENT-09", "WA-27", "WA-36", "WA-37", "FE-02", "FE-05"]
   }
 }

@@ -96,6 +96,22 @@ export function startableTasks(tasks: BuilderTask[], userId: string | undefined)
   return tasks.filter((task) => !task.archived && !!userId && (task.creator_id === userId || task.assignee_id === userId));
 }
 
+type Navigate = (to: string, options?: { state?: unknown }) => void;
+
+/**
+ * The navigate the palette's runner is given (D-R116 item 1, review F1-1): a command whose answer opens
+ * a route (/review, /security and /audit open the run's Checks tab, /stop opens Today) closes the
+ * palette first, then opens the route with the same arguments, so the page behind it is usable again
+ * and a second press cannot start a second check. A refusal, or an answer without a route, never
+ * navigates, so the palette stays open with its message.
+ */
+export function closingNavigate(close: () => void, navigate: Navigate): Navigate {
+  return (to, options) => {
+    close();
+    navigate(to, options);
+  };
+}
+
 // ------------------------------------------------------------------ views (no hooks of their own)
 
 export interface PaletteListProps {
@@ -513,7 +529,7 @@ export function CommandPalette() {
   const navigate = useNavigate();
   const [request, setRequest] = useState<PaletteRequest | null>(null);
   const [session, setSession] = useState(0);
-  const runner = useCommandRunner({ actorId: user?.id ?? 'me', navigate });
+  const runner = useCommandRunner({ actorId: user?.id ?? 'me', navigate: closingNavigate(() => setRequest(null), navigate) });
   const openRef = useRef(false);
   openRef.current = request !== null;
 
@@ -577,8 +593,10 @@ export function CommandPalette() {
               return;
             }
             void runner.run(name, prompt, target).then((ok) => {
-              // A started day continues in the AIM preview; a stopped day on Today.
-              if (ok && (name === 'start' || name === 'stop')) setRequest(null);
+              // A started day continues in the AIM preview. An answer with a route (/stop, /review,
+              // /security, /audit) closed the palette already (closingNavigate); any other answer
+              // keeps it open with its message.
+              if (ok && name === 'start') setRequest(null);
             });
           }}
           onClose={() => setRequest(null)}

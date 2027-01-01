@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
-  ChevronDown, ChevronRight, Download, FileDiff, FolderTree, Info, ListChecks, Loader2, Plus, RefreshCw, ScrollText, SquareTerminal, Terminal, X,
+  ChevronDown, ChevronRight, Download, FileDiff, FolderTree, Info, ListChecks, Loader2, Plus, RefreshCw, ScrollText, ShieldCheck, SquareTerminal, Terminal, X,
 } from 'lucide-react';
 import { Button } from '../components/common/Button';
 import { CodingEvidence, CodingFailureNotice, CodingPlanPanel, CodingTestsPanel } from '../components/editor/CodingEvidence';
@@ -26,6 +26,8 @@ import { defaultTabFor, pinnedVersionInactive, runFacts, stepperFor, type RunTab
 import { RunStepper } from '../components/coding/RunStepper';
 import { groupRunsByTurn, runBandTurn, runHolders, RUN_GROUPS, statusTone } from '../components/coding/runTurns';
 import { codeClass, factLabelClass, fieldClass, hintClass, labelClass } from '../components/coding/ui';
+import { ChecksPanel } from '../components/reports/ChecksPanel';
+import { CHECKS_TAB_LABEL, PREFILL_NOTICE } from '../components/reports/reportText';
 import { HolderMarker, initialsOf, TurnBand } from '../components/route';
 import { REPORT_GAP, stackedSourceSuffix } from '../components/specs/stepB';
 import { StoryActionDialog } from '../components/specs/StoryActionDialog';
@@ -43,6 +45,7 @@ const TABS: { id: RunTab; label: string; icon: typeof ListChecks }[] = [
   { id: 'diff', label: 'Diff', icon: FileDiff },
   { id: 'tests', label: TESTS_TAB_LABEL, icon: SquareTerminal },
   { id: 'files', label: 'Files', icon: FolderTree },
+  { id: 'checks', label: CHECKS_TAB_LABEL, icon: ShieldCheck },
   { id: 'evidence', label: 'Evidence', icon: ScrollText },
   { id: 'terminal', label: TAB_LABEL, icon: Terminal },
 ];
@@ -176,6 +179,24 @@ export function intentGapShown(
   return focusAnsweredFor === run.id && intentGapOffered(run, viewerId);
 }
 
+/** The longest Revised assignment: the textarea's maxLength and RevisionRequest.goal's cap (backend app/coding/contracts.py). */
+export const REVISION_GOAL_MAX = 6000;
+
+/**
+ * The Revised assignment box after "Use approved findings in a revision" (A-19, A-26 CR-3): an empty
+ * box takes `goal_text` (the run's goal, a blank line, the findings); a filled box keeps its text and
+ * adds a blank line and `text`. Null when the result would pass REVISION_GOAL_MAX: the box stays.
+ */
+export function prefilledGoal(previous: string, { text, goal_text }: { text: string; goal_text: string }): string | null {
+  const next = previous.trim() ? `${previous.trimEnd()}\n\n${text}` : goal_text;
+  return next.length > REVISION_GOAL_MAX ? null : next;
+}
+
+/** The (run, report) pair a review command's route opens on the Checks tab once (A-19, D-R45), or null. */
+export function checksLinkFor(runId: string | null | undefined, query: { run: string | null; tab: string | null; report: string | null }): string | null {
+  return runId && query.tab === 'checks' && query.run === runId ? `${runId}:${query.report ?? ''}` : null;
+}
+
 const reducedMotion = () => typeof window !== 'undefined' && !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 /** Keeps the newer of two copies of the same run (a slow response never rolls the view back). */
 const newer = (previous: CodingRun | null, next: CodingRun) => (previous && previous.id === next.id && previous.revision > next.revision ? previous : next);
@@ -185,6 +206,8 @@ export function CodingPage() {
   const [params] = useSearchParams();
   const taskParam = params.get('task');
   const runParam = params.get('run');
+  const tabParam = params.get('tab');
+  const reportParam = params.get('report');
   const [capabilities, setCapabilities] = useState<CodingCapabilities | null>(null);
   const [showCapabilities, setShowCapabilities] = useState(false);
   const [runs, setRuns] = useState<CodingRunSummary[]>([]);
@@ -220,6 +243,8 @@ export function CodingPage() {
   const [gapNotice, setGapNotice] = useState<{ runId: string; text: string } | null>(null);
   // D-B105: the run whose focus view answered (so the server has step B); the report waits for it.
   const [focusAnswered, setFocusAnswered] = useState<string | null>(null);
+  // Stage 2 part 3 (A-26 CR-3): the run whose Revised assignment box the approved findings were added to.
+  const [prefillNotice, setPrefillNotice] = useState<string | null>(null);
   const requestedNames = useRef(new Set<string>());
   const session = useRef(0);
   const selection = useRef(0);
@@ -228,6 +253,7 @@ export function CodingPage() {
   const latest = useRef<Record<string, number>>({});
   const currentId = useRef<string | null>(null);
   const deepLinked = useRef<string | null>(null);
+  const checksLinked = useRef<string | null>(null);
   const mounted = useRef(true);
   const runPanel = useRef<HTMLElement>(null);
   const runHeading = useRef<HTMLHeadingElement>(null);
@@ -312,7 +338,7 @@ export function CodingPage() {
   useEffect(() => {
     mounted.current = true;
     session.current += 1; selection.current += 1;
-    currentId.current = null; deepLinked.current = null; latest.current = {};
+    currentId.current = null; deepLinked.current = null; checksLinked.current = null; latest.current = {};
     setRun(null); setRuns([]); setRunsLoaded(false); setActions(initialActions()); setUpdate(null); setIntakeChoice(null);
     void load();
     return () => { mounted.current = false; session.current += 1; };
@@ -327,6 +353,15 @@ export function CodingPage() {
     deepLinked.current = runParam;
     if (currentId.current !== runParam) void selectRun(runParam);
   }, [capabilities, runParam]);
+
+  // A review command's route (/coding?run=<id>&tab=checks&report=<id>, D-R45) opens the Checks tab once the
+  // run is the selected one, once per (run, report) pair, so a tab the person picks later stays.
+  useEffect(() => {
+    const link = checksLinkFor(run?.id, { run: runParam, tab: tabParam, report: reportParam });
+    if (!link || checksLinked.current === link) return;
+    checksLinked.current = link;
+    chooseTab('checks');
+  }, [run?.id, runParam, tabParam, reportParam]);
 
   // The run's reviewer sees the Terminal tab only after GET /terminal/sessions?run_id= answered with the
   // reviewer role (TERMINAL_REVIEWER_CAN_READ on); a 404, a 503 or any failure keeps it hidden. The
@@ -426,7 +461,7 @@ export function CodingPage() {
   async function selectRun(id: string) {
     const current = session.current;
     const request = ++selection.current;
-    if (id !== currentId.current) { setRun(null); setReviewComment(''); setRevisionGoal(''); }
+    if (id !== currentId.current) { setRun(null); setReviewComment(''); setRevisionGoal(''); setPrefillNotice(null); }
     currentId.current = id;
     setUpdate(previous => (previous?.runId === id ? null : previous));
     setLoadingRun(true); setActions(state => setMessage(state, PAGE_KEY, 'select'));
@@ -472,7 +507,7 @@ export function CodingPage() {
       if (currentId.current === origin) {
         currentId.current = next.id;
         setRun(previous => newer(previous, next));
-        if (next.id !== origin) { setReviewComment(''); setRevisionGoal(''); }
+        if (next.id !== origin) { setReviewComment(''); setRevisionGoal(''); setPrefillNotice(null); }
         setReveal(value => value + 1);
         return true;
       }
@@ -555,6 +590,20 @@ export function CodingPage() {
   // Block point 5: the server accepts only a verified completion with an allowed origin.
   const acceptRefusal = run ? acceptBlocker(run.details.completion) : null;
   const acceptDoubleNote = run ? acceptNote(run.details.completion) : null;
+  /** "Use approved findings in a revision" (A-19, A-26 CR-3): fills the Revised assignment box; nothing is submitted. */
+  const prefillRevision = (value: { text: string; goal_text: string }): boolean => {
+    if (!run) return false;
+    const next = prefilledGoal(revisionGoal, value);
+    if (next === null) return false;
+    setRevisionGoal(next);
+    setPrefillNotice(run.id);
+    document.getElementById('coding-revision-goal')?.focus();
+    // D-R116 item 10 (review F1-2): the server offered the text for its own copy of the run. When this
+    // page's copy is not revisable (older than the server's), the run is read again: the same id keeps
+    // the box's text and its notice, and the box appears with them once the server's status arrives.
+    if (!REVISABLE.includes(run.status)) void selectRun(run.id);
+    return true;
+  };
 
   const accountLine = <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
     <p className="min-w-0 break-all text-sm text-surface-300">Your account ID: <span className={`${codeClass} text-surface-100`}>{user?.id}</span></p>
@@ -765,9 +814,10 @@ export function CodingPage() {
                 <p className={hintClass}>Local review does not replace PARIKSHAK validation or close a SETU assignment.</p>
               </div>}
               {owner && REVISABLE.includes(run.status) && <div className="space-y-3 rounded-lg border border-surface-700 bg-surface-900 p-3">
-                <label className={labelClass}>Revised assignment<textarea minLength={10} maxLength={6000} rows={3} className={fieldClass} value={revisionGoal} aria-describedby="coding-revision-hint" onChange={event => setRevisionGoal(event.target.value)} /></label>
+                <label className={labelClass}>Revised assignment<textarea id="coding-revision-goal" minLength={10} maxLength={6000} rows={3} className={fieldClass} value={revisionGoal} aria-describedby="coding-revision-hint" onChange={event => setRevisionGoal(event.target.value)} /></label>
                 <Button disabled={ownerStepDisabled || revisionGoal.trim().length < 10} {...gate} aria-describedby={agentBlocked ? 'coding-agent-inactive' : 'coding-revision-hint'} onClick={() => void act(run.id, 'revise', 'Creating revision', options => codingApi.revise(run.owner_id, run, revisionGoal, options))}>Create a new reviewed attempt</Button>
                 <p id="coding-revision-hint" className={hintClass}>Describe the revised assignment in at least 10 characters. The new attempt is linked to this run and reviewed again.</p>
+                {prefillNotice === run.id && <p role="status" className={hintClass}>{PREFILL_NOTICE}</p>}
                 {feedback('revise')}
               </div>}
             </div>
@@ -806,6 +856,7 @@ export function CodingPage() {
           {tab === 'tests' && <CodingTestsPanel run={run} />}
           {tab === 'terminal' && terminalVisible && <TerminalPanel key={run.id} run={run} />}
           {tab === 'files' && <FilesView run={run} onOpenDiff={path => chooseTab('diff', diffAnchor(path))} />}
+          {tab === 'checks' && <ChecksPanel key={run.id} run={run} owner={owner} reviewer={reviewer} openReportId={run.id === runParam ? reportParam : null} onPrefill={prefillRevision} />}
           {tab === 'evidence' && <div className="space-y-5">
             <div className="flex flex-wrap items-start gap-3">
               <Button variant="outline" icon={<Download aria-hidden="true" className="h-4 w-4" />} disabled={exportingRun}

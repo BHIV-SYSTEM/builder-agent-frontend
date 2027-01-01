@@ -20,6 +20,7 @@ import { runSpecWorkflow, SPEC_DOUBLES } from './spec_workflow.mjs';
 import { runTerminalWorkflow, TERMINAL_DOUBLES } from './terminal_workflow.mjs';
 import { runModelProvidersWorkflow, MODEL_DOUBLES } from './model_providers_workflow.mjs';
 import { runSpecFullTrackWorkflow, SPEC_FULL_DOUBLES } from './spec_full_track_workflow.mjs';
+import { runReviewWorkflow, REVIEW_DOUBLES } from './review_workflow.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 // Prefer ../upstream-backend when it exists: a workspace can also hold an older sibling checkout
@@ -69,6 +70,11 @@ if (modelsOnly && (daily || schemaRecovery || documentsOnly || specsOnly || term
 // restarting the API with BHIV_BROWSER_STACKING=1; the full suite runs it after the spec workflow and before the terminal workflow.
 const specFullOnly = process.argv.includes('--spec-full');
 if (specFullOnly && (daily || schemaRecovery || documentsOnly || specsOnly || terminalOnly || modelsOnly)) throw new Error('Run --spec-full on its own.');
+// --reviews runs only registration and the review workflow (tests/review_workflow.mjs, Stage 2 part 3): /review, /security
+// and /audit on three fixture runs with the labelled offline review double, after restarting the API with
+// REVIEW_MODEL_CALL_BUDGET=20; the full suite runs it after the full-track spec workflow and before the terminal workflow.
+const reviewsOnly = process.argv.includes('--reviews');
+if (reviewsOnly && (daily || schemaRecovery || documentsOnly || specsOnly || terminalOnly || modelsOnly || specFullOnly)) throw new Error('Run --reviews on its own.');
 const evidenceDir = process.env.BHIV_EVIDENCE_DIR
   ? path.resolve(process.env.BHIV_EVIDENCE_DIR)
   : path.join(root, 'review_packets/evidence');
@@ -199,6 +205,22 @@ try {
     SPEC_PATCH_AUTHOR: 'Builder story export <story-export@builder.invalid>',
     SPEC_PATCH_EXPORTERS: 'run_viewers',
     SPEC_MODEL_CALL_BUDGET: '0',
+    // Stage 2 part 3 (A-20, D-R79): the thirteen review switches (A-3) at their upstream-backend/.env.example defaults,
+    // so an operator's toggled backend .env cannot change the suites (reviews stay off: the budget is 0); restartApi's
+    // extraEnv still wins, and the review workflow raises the budget for itself.
+    REVIEW_COMMANDS_ENABLED: 'true',
+    REVIEW_MODEL_CALL_BUDGET: '0',
+    REVIEW_REPORTS_PER_DAY: '10',
+    REVIEW_REPORTS_PER_RUN_KIND: '3',
+    REVIEW_MODEL_PROFILE_ID: '',
+    REVIEW_BEFORE_APPROVAL: 'true',
+    REVIEW_SEND_TASK_PLAN: 'readers_on_task',
+    REVIEW_REVIEWER_ACCESS: 'run_and_read',
+    REVIEW_MAX_FINDINGS: '20',
+    REVIEW_INPUT_MAX_BYTES: '160000',
+    REVIEW_DECISION_CHANGES: 'final',
+    REVIEW_FINDINGS_TO_REVISION: 'prefill_goal',
+    REVIEW_TASK_CONTEXT_RUN: 'current_plan',
     ...(daily ? { BHIV_BROWSER_FAKE_NIYANTRAN: '1' } : {}),
     GROQ_API_KEY: '',
     OPENROUTER_API_KEY: '',
@@ -372,6 +394,8 @@ try {
     await runModelProvidersWorkflow({ page, click, waitText, textVisible, until, uiBase, apiBase, evidenceDir, results });
   } else if (specFullOnly) {
     await runSpecFullTrackWorkflow({ page, click, waitText, textVisible, until, uiBase, apiBase, temporary, evidenceDir, results, restartApi });
+  } else if (reviewsOnly) {
+    await runReviewWorkflow({ page, click, waitText, textVisible, until, uiBase, apiBase, evidenceDir, results, restartApi });
   } else {
     await page.goto(uiBase + '/#/settings');
     await waitText('Database ready');
@@ -661,6 +685,10 @@ try {
     // WS15 step B full track: restarts the API with BHIV_BROWSER_STACKING=1 (the stacking repository and the test-only
     // evidence switch) and without it at its end, so the workflows after it see the single arithmetic repository.
     await runSpecFullTrackWorkflow({ page, click, waitText, textVisible, until, uiBase, apiBase, temporary, evidenceDir, results, restartApi });
+    // Stage 2 part 3: /review, /security and /audit with the labelled offline review double; it restarts the API with
+    // REVIEW_MODEL_CALL_BUDGET=20 and back to the base environment (reviews off) at its end. Before the terminal workflow,
+    // because the model providers workflow stays last.
+    await runReviewWorkflow({ page, click, waitText, textVisible, until, uiBase, apiBase, evidenceDir, results, restartApi });
     // WS14 sandbox terminal: runs after the spec workflows, because it restarts the API with two switches toggled
     // (TERMINAL_REVIEWER_CAN_READ=true, TERMINAL_END_SESSION_ON_TIMEOUT=false). The labelled offline
     // terminal double only; no container.
@@ -686,7 +714,9 @@ try {
                 ? 'browser-results-models.json'
                 : specFullOnly
                   ? 'browser-results-spec-full.json'
-                  : 'browser-results.json',
+                  : reviewsOnly
+                    ? 'browser-results-reviews.json'
+                    : 'browser-results.json',
     ),
     JSON.stringify(
       {
@@ -704,7 +734,9 @@ try {
                   ? 'registration and the model providers workflow only (--models)'
                   : specFullOnly
                     ? 'registration and the full-track spec workflow only (--spec-full)'
-                    : 'full suite',
+                    : reviewsOnly
+                      ? 'registration and the review workflow only (--reviews)'
+                      : 'full suite',
         checks: results,
         provider: 'deterministic offline test double',
         niyantran: daily ? 'in-process FakeNiyantran test double (synthetic accounts and tasks, no network)' : 'off',
@@ -735,6 +767,18 @@ try {
             }
           : {}),
         spec_full_tools: daily || documentsOnly || specsOnly || terminalOnly || modelsOnly ? 'not exercised' : SPEC_FULL_DOUBLES,
+        review_tools: daily || documentsOnly || specsOnly || terminalOnly || modelsOnly || specFullOnly ? 'not exercised' : REVIEW_DOUBLES,
+        // --reviews ran none of the workflows above: their keys keep their places and say so (the lines above stay as they
+        // are; src/modelDisplay.test.tsx pins the model_doubles line).
+        ...(reviewsOnly
+          ? {
+              spec_tools: 'not exercised',
+              document_tools: 'not exercised',
+              terminal_tools: 'not exercised',
+              model_doubles: 'not exercised',
+              spec_full_tools: 'not exercised',
+            }
+          : {}),
         transport: 'real HTTP',
         database: schemaRecovery
           ? 'temporary legacy SQLite upgraded with a verified backup'

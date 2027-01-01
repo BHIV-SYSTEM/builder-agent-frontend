@@ -556,7 +556,7 @@ describe('the Coding page’s Terminal tab (S-3.2 AC-5)', () => {
 
   it('keeps RunTab and never opens Terminal by default', () => {
     const stages = source('components/coding/runStages.ts');
-    expect(stages).toContain("export type RunTab = 'plan' | 'diff' | 'tests' | 'files' | 'evidence' | 'terminal';");
+    expect(stages).toContain("export type RunTab = 'plan' | 'diff' | 'tests' | 'files' | 'checks' | 'evidence' | 'terminal';");
     expect(stages).toContain(
       "export const defaultTabFor = (run: CodingRun): RunTab => (run.status === 'running' || run.details.execution ? 'tests' : 'plan');",
     );
