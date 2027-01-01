@@ -32,7 +32,11 @@ export interface DataUseView {
   external_data_classes: string[];
   /** Stage 1 hard-codes "all_gemini_calls" (coding plans, task guidance and source proposals). */
   gate_scope: string;
-  /** Repositories the operator marked synthetic that the caller may see; null when the manifest cannot be loaded. */
+  /**
+   * Repositories the operator marked synthetic that the caller may see; null when the manifest cannot be
+   * loaded. A server with backend D-1b sends [] outside development and test, also when the manifest
+   * cannot be loaded, because a repository's mark counts only on a development or test server.
+   */
   synthetic_repositories: string[] | null;
   /**
    * Newer servers: the classes (task_text, niyantran_text) the operator stated are synthetic test

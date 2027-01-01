@@ -37,17 +37,20 @@ const readOnlyFieldClass = `${fieldClass.replace('bg-surface-950', 'bg-surface-9
 /** Shown when the prefill left out the task text (decision 9a: the Gemini key's tier is not confirmed). */
 export const TASK_TEXT_WITHHELD_NOTE = 'Only the task title was filled in. The approved plan, description and non-goals were not copied, because the operator has not confirmed a paid Gemini tier (decision 9a), so task text is not sent to the model. Type what the model needs, or ask the operator to confirm the tier.';
 
+// D-1a (review FR-10): a note that suggests marking task or Niyantran text synthetic says "(only on a
+// development or test server)": MODEL_SYNTHETIC_DATA_CLASSES counts only there, and a sandbox server
+// refuses to start with it.
 /**
  * The same note on a newer server (WS16: its data-use view lists every gated provider), when the
  * operator has not confirmed data use for each provider of the profiles this form offers.
  */
-export const TASK_TEXT_WITHHELD_ALL_PROVIDERS_NOTE = 'Only the task title was filled in. The approved plan, description and non-goals were not copied, because the operator has not confirmed data use for every model provider on this server (decision 9a), so task text is not copied into a run. Type what the model needs, or ask the operator to confirm data use or mark task text as synthetic.';
+export const TASK_TEXT_WITHHELD_ALL_PROVIDERS_NOTE = 'Only the task title was filled in. The approved plan, description and non-goals were not copied, because the operator has not confirmed data use for every model provider on this server (decision 9a), so task text is not copied into a run. Type what the model needs, or ask the operator to confirm data use or (only on a development or test server) mark task text as synthetic.';
 /**
  * D-W73: the same note when the providers that count are confirmed, but the task came from Niyantran
  * and the operator neither consented to sending Niyantran text (niyantran_text in
  * MODEL_EXTERNAL_DATA_CLASSES) nor marked it synthetic; the server's gate would leave it out.
  */
-export const TASK_TEXT_NIYANTRAN_NOTE = 'Only the task title was filled in. The approved plan, description and non-goals were not copied, because this task came from Niyantran and the operator has not consented to sending Niyantran text to model providers (niyantran_text in MODEL_EXTERNAL_DATA_CLASSES; decision 9a), so task text is not copied into a run. Type what the model needs, or ask the operator to give that consent or mark Niyantran text as synthetic.';
+export const TASK_TEXT_NIYANTRAN_NOTE = 'Only the task title was filled in. The approved plan, description and non-goals were not copied, because this task came from Niyantran and the operator has not consented to sending Niyantran text to model providers (niyantran_text in MODEL_EXTERNAL_DATA_CLASSES; decision 9a), so task text is not copied into a run. Type what the model needs, or ask the operator to give that consent or (only on a development or test server) mark Niyantran text as synthetic.';
 /** D-W78: the data-use view could not be read, so nothing is known about the operator's settings. */
 export const TASK_TEXT_UNREAD_NOTE = "Only the task title was filled in: Builder could not read the server's data-use settings, so task text was not copied (decision 9a). Reload to try again.";
 /** Why Create is disabled: the form holds copied task text, but the chosen profile's provider is not confirmed for it (decision 9a). */
@@ -167,11 +170,11 @@ export const STORY_PREFILL_NOTE = 'The approved story filled in the assignment, 
 /** The same note while task text is withheld (decision 9a): the story's text stays out of the form, so only its planned files were filled in. */
 export const STORY_PREFILL_FILES_ONLY_NOTE = 'The approved story filled in its planned files only. The run sends the server’s copy of the story packet to the model instead of the task plan, and the server checks the story again before it plans, approves or runs.';
 /** Shown when the story's text was not copied (decision 9a); a story run sends the story to the model as its objective. */
-export const STORY_TEXT_WITHHELD_NOTE = 'The story’s text was not copied either, because it is task text (decision 9a). A story run sends the server’s copy of the story to the model as its objective, so with Gemini its plan is refused until the operator confirms a paid tier or marks task text as synthetic.';
+export const STORY_TEXT_WITHHELD_NOTE = 'The story’s text was not copied either, because it is task text (decision 9a). A story run sends the server’s copy of the story to the model as its objective, so with Gemini its plan is refused until the operator confirms a paid tier or (only on a development or test server) marks task text as synthetic.';
 /** The same note on a newer server (WS16), whose data-use rule covers every gated provider. */
-export const STORY_TEXT_WITHHELD_ALL_PROVIDERS_NOTE = 'The story’s text was not copied either, because it is task text (decision 9a). A story run sends the server’s copy of the story to the model as its objective, so its plan is refused until the operator confirms data use for the chosen provider or marks task text as synthetic.';
+export const STORY_TEXT_WITHHELD_ALL_PROVIDERS_NOTE = 'The story’s text was not copied either, because it is task text (decision 9a). A story run sends the server’s copy of the story to the model as its objective, so its plan is refused until the operator confirms data use for the chosen provider or (only on a development or test server) marks task text as synthetic.';
 /** D-W73: the same note when only the operator's consent to Niyantran text (or its synthetic mark) is missing. */
-export const STORY_TEXT_WITHHELD_NIYANTRAN_NOTE = 'The story’s text was not copied either, because it is task text from a Niyantran task (decision 9a). A story run sends the server’s copy of the story to the model as its objective, so its plan is refused until the operator consents to sending Niyantran text or marks it as synthetic.';
+export const STORY_TEXT_WITHHELD_NIYANTRAN_NOTE = 'The story’s text was not copied either, because it is task text from a Niyantran task (decision 9a). A story run sends the server’s copy of the story to the model as its objective, so its plan is refused until the operator consents to sending Niyantran text or (only on a development or test server) marks it as synthetic.';
 /** D-W78 (review SF-1): the story note when the data-use view could not be read; it names no provider. */
 export const STORY_TEXT_UNREAD_NOTE = "The story’s text was not copied either: Builder could not read the server's data-use settings (decision 9a). Reload to try again.";
 /** Shown when the task has no spec: a story comes from its task's spec. */

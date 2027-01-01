@@ -14,6 +14,7 @@ import {
   taskTextAllowed, taskTextDecision, taskTextProviderBlocked, taskTextWithheldNote,
   type IntakeSeed,
 } from './components/coding/IntakeForm';
+import * as intakeForm from './components/coding/IntakeForm';
 import { taskPrefill, type StoryLoad } from './components/coding/intake';
 import { AgentIdentity } from './components/coding/RunActivity';
 import { attemptFacts, modelContextSuffix, timelineItems } from './components/coding/activity';
@@ -310,9 +311,9 @@ describe('task text with a newer server’s data-use view (S-7.1 AC-4, A-26.7)',
     const storyOlder = intake({ ...withheld, story }, undefined, '/coding?task=task-1&story=S-1.1');
     expect(storyOlder).toContain(`<p role="note" class="text-surface-300">${esc(STORY_TEXT_WITHHELD_NOTE)}</p>`);
     expect(renderToStaticMarkup(<StaticRouter location="/coding"><StoryRunNotice story={story} taskId="task-1" withheld /></StaticRouter>)).toContain(esc(STORY_TEXT_WITHHELD_NOTE));
-    // The exact texts (A-21).
-    expect(TASK_TEXT_WITHHELD_ALL_PROVIDERS_NOTE).toBe('Only the task title was filled in. The approved plan, description and non-goals were not copied, because the operator has not confirmed data use for every model provider on this server (decision 9a), so task text is not copied into a run. Type what the model needs, or ask the operator to confirm data use or mark task text as synthetic.');
-    expect(STORY_TEXT_WITHHELD_ALL_PROVIDERS_NOTE).toBe('The story’s text was not copied either, because it is task text (decision 9a). A story run sends the server’s copy of the story to the model as its objective, so its plan is refused until the operator confirms data use for the chosen provider or marks task text as synthetic.');
+    // The exact texts (A-21; D-1a, review FR-10: the synthetic mark only on a development or test server).
+    expect(TASK_TEXT_WITHHELD_ALL_PROVIDERS_NOTE).toBe('Only the task title was filled in. The approved plan, description and non-goals were not copied, because the operator has not confirmed data use for every model provider on this server (decision 9a), so task text is not copied into a run. Type what the model needs, or ask the operator to confirm data use or (only on a development or test server) mark task text as synthetic.');
+    expect(STORY_TEXT_WITHHELD_ALL_PROVIDERS_NOTE).toBe('The story’s text was not copied either, because it is task text (decision 9a). A story run sends the server’s copy of the story to the model as its objective, so its plan is refused until the operator confirms data use for the chosen provider or (only on a development or test server) marks task text as synthetic.');
   });
 
   it('blocks Create while copied task text would go to a provider the operator has not confirmed', () => {
@@ -403,7 +404,7 @@ describe('a Niyantran task under an attestation, the offered providers and an un
     expect(html).toContain(`<p role="note" class="text-sm text-surface-400">${esc(TASK_TEXT_NIYANTRAN_NOTE)}</p>`);
     expect(html).not.toContain(esc(TASK_TEXT_WITHHELD_ALL_PROVIDERS_NOTE));
     expect(html).not.toContain('Approved execution plan');
-    expect(TASK_TEXT_NIYANTRAN_NOTE).toBe('Only the task title was filled in. The approved plan, description and non-goals were not copied, because this task came from Niyantran and the operator has not consented to sending Niyantran text to model providers (niyantran_text in MODEL_EXTERNAL_DATA_CLASSES; decision 9a), so task text is not copied into a run. Type what the model needs, or ask the operator to give that consent or mark Niyantran text as synthetic.');
+    expect(TASK_TEXT_NIYANTRAN_NOTE).toBe('Only the task title was filled in. The approved plan, description and non-goals were not copied, because this task came from Niyantran and the operator has not consented to sending Niyantran text to model providers (niyantran_text in MODEL_EXTERNAL_DATA_CLASSES; decision 9a), so task text is not copied into a run. Type what the model needs, or ask the operator to give that consent or (only on a development or test server) mark Niyantran text as synthetic.');
     // A story run of that task says why its plan would be refused.
     const story: StoryLoad = { status: 'ready', value: STORY };
     const storyHtml = intake(
@@ -464,6 +465,33 @@ describe('a Niyantran task under an attestation, the offered providers and an un
     expect(taskTextWithheldNote({ allProviders: true })).toBe(TASK_TEXT_WITHHELD_ALL_PROVIDERS_NOTE);
     expect(taskTextWithheldNote({ allProviders: true, reason: 'niyantran_consent' })).toBe(TASK_TEXT_NIYANTRAN_NOTE);
     expect(taskTextWithheldNote({ allProviders: false, reason: 'niyantran_consent' })).toBe(TASK_TEXT_NIYANTRAN_NOTE);
+  });
+});
+
+// ---------------------------------------------------------------- D-1a (review FR-10): where the synthetic mark is allowed
+
+describe('the intake notes limit the advice to mark text synthetic to a development or test server (D-1a, review FR-10)', () => {
+  // A sandbox server (ENVIRONMENT=sandbox, real users) refuses to start with MODEL_SYNTHETIC_DATA_CLASSES,
+  // so a note that suggests the mark says where it is allowed, as the Settings data-use card does.
+  const LIMIT = '(only on a development or test server) ';
+  it('puts the limit right before each note’s marking advice, the note’s only mention of the mark', () => {
+    const notes: [string, string][] = [
+      [TASK_TEXT_WITHHELD_ALL_PROVIDERS_NOTE, 'mark task text as synthetic.'],
+      [TASK_TEXT_NIYANTRAN_NOTE, 'mark Niyantran text as synthetic.'],
+      [STORY_TEXT_WITHHELD_NOTE, 'marks task text as synthetic.'],
+      [STORY_TEXT_WITHHELD_ALL_PROVIDERS_NOTE, 'marks task text as synthetic.'],
+      [STORY_TEXT_WITHHELD_NIYANTRAN_NOTE, 'marks it as synthetic.'],
+    ];
+    for (const [note, advice] of notes) {
+      expect(note.slice(note.length - LIMIT.length - advice.length)).toBe(`${LIMIT}${advice}`);
+      expect(note.split('synthetic').length - 1).toBe(1);
+    }
+    // The two story notes that no other test pins, word for word.
+    expect(STORY_TEXT_WITHHELD_NOTE).toBe('The story’s text was not copied either, because it is task text (decision 9a). A story run sends the server’s copy of the story to the model as its objective, so with Gemini its plan is refused until the operator confirms a paid tier or (only on a development or test server) marks task text as synthetic.');
+    expect(STORY_TEXT_WITHHELD_NIYANTRAN_NOTE).toBe('The story’s text was not copied either, because it is task text from a Niyantran task (decision 9a). A story run sends the server’s copy of the story to the model as its objective, so its plan is refused until the operator consents to sending Niyantran text or (only on a development or test server) marks it as synthetic.');
+    // The form exports no other text with that advice, so a new note without the limit is caught too.
+    const advising = Object.values(intakeForm).filter((value) => typeof value === 'string' && value.includes(' as synthetic'));
+    expect(advising.sort()).toEqual(notes.map(([note]) => note).sort());
   });
 });
 

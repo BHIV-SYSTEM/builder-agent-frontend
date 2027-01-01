@@ -217,7 +217,9 @@ const STACKED = withStack(STACK);
 // The markup of today's components for a run without a stack (A-26 CR-29 c, P10 Amendment B-18):
 // rendered once from the unedited components, before any planned component changed, into
 // .scratch/plan-2026-12-24-ws15-step-b/verify/p10-before-markup.json, and pasted here as literals.
-// Never regenerate them from the edited components.
+// Never regenerate them from the edited components. D-1a (review FR-10, 29 Dec 2026): the withheld story
+// note's advice now reads "or (only on a development or test server) marks task text as synthetic"; that
+// phrase was edited here by hand, and the rest is as captured.
 const BEFORE_STORY_RUN_NOTICE =
   '<div data-testid="story-prefill" class="space-y-2 rounded-lg border border-surface-700 bg-surface-800/50 p-3 '
   + 'text-sm text-surface-200"><p class="break-words font-semibold text-white">'
@@ -236,7 +238,7 @@ const BEFORE_STORY_RUN_NOTICE_BLOCKED =
   + 'runs.</p><p role="note" class="text-surface-300">'
   + 'The story\u2019s text was not copied either, because it is task text (decision 9a). A story run sends the server\u2019s '
   + 'copy of the story to the model as its objective, so its plan is refused until the operator confirms data use '
-  + 'for the chosen provider or marks task text as synthetic.</p>'
+  + 'for the chosen provider or (only on a development or test server) marks task text as synthetic.</p>'
   + '<div role="alert" class="space-y-1 rounded-md border p-3 border-amber-800 bg-amber-950/30 text-amber-200">'
   + '<p class="font-medium">Story S-1.3 cannot start a run yet:</p>'
   + '<ul id="coding-story-blockers" class="list-disc space-y-0.5 pl-5"><li class="break-words">'
