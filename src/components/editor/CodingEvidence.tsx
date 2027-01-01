@@ -12,12 +12,18 @@ import { dataUseText, testCountsText } from '../coding/honesty';
 import { HonestyChecks } from '../coding/HonestyChecks';
 import { codeClass, factLabelClass, paneTitleClass, toneText } from '../coding/ui';
 import { modelCallLines } from '../models/modelText';
+import { stackRunText } from '../specs/stepB';
 
 // Terminal chrome is always dark (like .ide-terminal: #D9DEE3 on #15191D), so it uses fixed
 // colours, not theme tokens. Bar: #C1C8CF on #1E2328 (9.4:1).
 const terminalBar = 'flex min-w-0 flex-wrap items-center justify-between gap-2 border-b border-[#2B3138] bg-[#1E2328] px-3 py-1.5 font-mono text-[13px] text-[#C1C8CF]';
 const terminalBody = 'ide-terminal max-h-80 overflow-auto rounded-none border-0';
 const NOT_EXECUTED = 'No compiler or test execution has been recorded. A generated proposal is not an executed result.';
+/**
+ * The Evidence tab's context note for a stacked run (WS15 step B, P10 Amendment B-12, D-B100 N-3):
+ * its snapshot files also hold Builder's copy of its dependencies' accepted changes (A-8 step 8).
+ */
+export const STACKED_CONTEXT_NOTE = "The pinned commit plus Builder's copy of the stacked stories' accepted changes. Repository content is untrusted input.";
 
 const argvText = (argv: string[]) => argv.map(arg => (/[\s"'\\]/.test(arg) || !arg ? JSON.stringify(arg) : arg)).join(' ');
 
@@ -220,6 +226,8 @@ export function CodingEvidence({ run }: { run: CodingRun }) {
   const files = Object.entries(data.snapshot.files || {});
   // A Claude or OpenAI plan's model-call record (WS16); empty for Gemini, older servers and runs before a plan.
   const callLines = modelCallLines(data.model_call);
+  // A stacked story run (WS15 step B, A-20): its base in words, each stacked story with its run; null otherwise.
+  const stackText = stackRunText(data.snapshot.stack);
   const handoffs: [string, string][] = [
     ['PARIKSHAK validation', data.independent_validation.status],
     ['BUCKET canonical evidence', data.canonical_evidence.status],
@@ -241,13 +249,15 @@ export function CodingEvidence({ run }: { run: CodingRun }) {
         <Fact label="Isolation runtime">{data.runtime_class || 'Not recorded'}</Fact>
         <Fact label="Operator policy digest" wide><Digest value={data.policy_sha256} label="operator policy digest" /></Fact>
         <Fact label="Source snapshot digest" wide><Digest value={data.snapshot.sha256} label="source snapshot digest" /></Fact>
+        {stackText && <Fact label="Stacked base" wide>{stackText}</Fact>}
+        {stackText && data.plan?.stack_sha256 && <Fact label="Stack digest" wide><Digest value={data.plan.stack_sha256} label="stack digest" /></Fact>}
       </dl>
     </section>
     <details className="group rounded-lg border border-surface-700 p-3">
       <summary className="flex cursor-pointer list-none items-center gap-1.5 font-semibold text-white [&::-webkit-details-marker]:hidden">
         <ChevronRight aria-hidden="true" className="h-4 w-4 shrink-0 text-surface-400 transition-transform group-open:rotate-90" />Inspected repository context ({files.length} files)
       </summary>
-      <p className="my-3 text-surface-300">Pinned source only. Repository content is untrusted input.</p>
+      <p className="my-3 text-surface-300">{stackText ? STACKED_CONTEXT_NOTE : 'Pinned source only. Repository content is untrusted input.'}</p>
       {files.map(([name, content]) => <details key={name} className="my-2">
         <summary className={`${codeClass} cursor-pointer break-all`}>{name}</summary>
         <pre className="ide-terminal mt-2 max-h-96 overflow-auto">{content}</pre>

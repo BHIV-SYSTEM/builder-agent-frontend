@@ -253,6 +253,12 @@ export const STORY_STATUS_LABELS: Record<StoryStatus, string> = {
   accepted: 'Accepted',
   changed_since_accepted: 'Changed since accepted — run it again',
   dropped: 'Dropped',
+  // WS15 step B (A-18): none of these is accepted work.
+  needs_refresh: 'Needs a new run — its intent changed',
+  reverify: 'Re-verify — run it again',
+  intent_gap: 'Intent gap reported — change the story',
+  accepted_kept: 'Kept by a person — not re-verified',
+  accepted_on_double: 'Accepted on the test double — not real execution',
 };
 
 const STORY_TONES: Record<StoryStatus, Tone> = {
@@ -270,6 +276,13 @@ const STORY_TONES: Record<StoryStatus, Tone> = {
   // D-A13: the accepted run implemented older approved content; a person must run it again.
   changed_since_accepted: 'warning',
   dropped: 'neutral',
+  // WS15 step B (REQ-28): never the success tone. A person must act, or the acceptance is not
+  // re-verified or rests on the offline test double (no container ran).
+  needs_refresh: 'warning',
+  reverify: 'warning',
+  intent_gap: 'warning',
+  accepted_kept: 'warning',
+  accepted_on_double: 'warning',
 };
 
 /** A story's status chip; only `accepted` takes the success tone. */

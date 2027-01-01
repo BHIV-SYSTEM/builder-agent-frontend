@@ -22,7 +22,6 @@ import {
   READ_ONLY_TEXT,
   RUN_LABEL,
   SESSION_FOLLOW_UP_READS,
-  SOURCE_LABELS,
   SOURCE_LEGEND,
   SOURCES,
   START_LABEL,
@@ -59,6 +58,7 @@ import {
   sessionOverdue,
   sessionStatusText,
   settleDelayMs,
+  sourceLabel,
   sourceNote,
   statusWord,
   terminalOff,
@@ -131,13 +131,13 @@ function PolicyDisclosure({ view }: { view: TerminalRunView }) {
   </details>;
 }
 
-function Facts({ session, readOnly }: { session: TerminalSessionView; readOnly: boolean }) {
+function Facts({ session, readOnly, run }: { session: TerminalSessionView; readOnly: boolean; run: CodingRun }) {
   const limits = limitsText(session.limits);
   const ended = session.status === 'ended' || session.status === 'cleanup_pending';
   return <div className="space-y-2">
     <dl className="grid gap-x-4 gap-y-1 sm:grid-cols-[auto_minmax(0,1fr)]">
       <dt className={factLabelClass}>{FACT_LABELS.source}</dt>
-      <dd className="min-w-0 text-surface-100">{session.source ? SOURCE_LABELS[session.source] : NOT_REPORTED}</dd>
+      <dd className="min-w-0 text-surface-100">{session.source ? sourceLabel(session.source, run) : NOT_REPORTED}</dd>
       <dt className={factLabelClass}>{FACT_LABELS.image}</dt>
       <dd className={`${codeClass} min-w-0 break-all text-surface-100`}>{session.image_ref ?? NOT_REPORTED}</dd>
       <dt className={factLabelClass}>{FACT_LABELS.files}</dt>
@@ -637,7 +637,7 @@ export function TerminalPanel({ run, seed }: { run: CodingRun; seed?: TerminalSe
     {!off && reviewerView && <p className={`${BOX_CLASS} ${toneBox.neutral}`}>{READ_ONLY_TEXT}</p>}
     {!off && view && <div className="space-y-4">
       {session && <div className="space-y-3">
-        <Facts session={session} readOnly={readOnly} />
+        <Facts session={session} readOnly={readOnly} run={run} />
         {active && canUse && <Button variant="outline" disabled={!!busy} onClick={() => void close()}>{CLOSE_LABEL}</Button>}
         {commands.length > 0 && <ol aria-label="Commands" className="space-y-2">
           {commands.map((item) => <CommandItem key={item.id} command={item} newest={item.id === newest?.id} chunks={chunks[item.id] ?? []} session={session}
@@ -672,8 +672,8 @@ export function TerminalPanel({ run, seed }: { run: CodingRun; seed?: TerminalSe
               <input type="radio" name="terminal-source" value={item} checked={selected === item} disabled={!available || !!busy}
                 onChange={() => setSource(item)} className="mt-1 shrink-0" />
               <span className="min-w-0">
-                <span className="block font-medium text-white">{SOURCE_LABELS[item]}</span>
-                <span className={`block break-words ${hintClass}`}>{sourceNote(view.eligibility, item)}</span>
+                <span className="block font-medium text-white">{sourceLabel(item, run)}</span>
+                <span className={`block break-words ${hintClass}`}>{sourceNote(view.eligibility, item, run)}</span>
               </span>
             </label>;
           })}

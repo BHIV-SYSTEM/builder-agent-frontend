@@ -392,6 +392,37 @@ export interface CodingStoryContext {
   planned_files?: { path: string; change?: string; why?: string }[];
   track?: string;
 }
+/** One file of a stacked run: `applied`, or `already_present` in the pinned commit. */
+export interface StackFile { path: string; action: string; result: 'applied' | 'already_present' | string; sha256: string }
+/** One accepted dependency run a stacked run was built on (spec-stack/1). */
+export interface StackRun {
+  story_key: string;
+  epic_key: string;
+  run_id: string;
+  owner_id: string;
+  story_sha256: string;
+  plan_sha256: string;
+  candidate_sha256: string;
+  reviewed_evidence_sha256: string;
+  evidence_origin: string | null;
+  files: StackFile[];
+}
+/**
+ * WS15 step B (A-8): the record of a story run's stacked base: the pinned commit plus Builder's own
+ * copy of the accepted changes of the stories it depends on. Builder-local: nothing is written to
+ * the repository. Absent on runs without a stack and on older servers.
+ */
+export interface StackRecord {
+  schema: string;
+  commit: string;
+  base_sha256: string;
+  runs: StackRun[];
+  bytes: number;
+  /** For a revision: its parent run and whether it stacks the same runs (a record, not a gate). */
+  parent?: { run_id: string; same_stack: boolean };
+}
+/** POST /coding/runs/{id}/intent-gap: the story the report names and its new status. */
+export interface RunIntentGap { story_key: string; epic_key: string; status: string; reported_at: string | null }
 export interface CodingRun extends Omit<CodingRunSummary, 'task_ref' | 'repository_id' | 'goal' | 'failure' | 'task_id' | 'project_id' | 'task_revision'> {
   details: {
     assignment: CodingAssignment;
@@ -405,7 +436,7 @@ export interface CodingRun extends Omit<CodingRunSummary, 'task_ref' | 'reposito
     model_attempts: number;
     tokens_used: number | null;
     cost: number | null;
-    snapshot: { commit: string; sha256: string; files: Record<string, string>; detected_languages?: Record<string, string>; unclassified_paths?: string[] };
+    snapshot: { commit: string; sha256: string; files: Record<string, string>; detected_languages?: Record<string, string>; unclassified_paths?: string[]; stack?: StackRecord };
     commands: CodingCommand[];
     runtime_class?: string;
     plan?: {
@@ -419,6 +450,8 @@ export interface CodingRun extends Omit<CodingRunSummary, 'task_ref' | 'reposito
       task_plan_sha256?: string; task_block_sha256?: string;
       /** Story runs: the digest of the story packet sent to the model in place of the task block (REQ-20). */
       story_packet_sha256?: string;
+      /** WS15 step B (A-8): the digest of the snapshot's stack record, for a stacked story run. */
+      stack_sha256?: string;
       data_use?: ModelDataUse;
     };
     plan_sha256?: string;

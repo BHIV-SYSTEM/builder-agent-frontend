@@ -7,6 +7,7 @@ import { modelCallSummary } from '../models/modelText';
 import { whenText } from '../tasks/format';
 import type { ArtifactKind, VersionSummary, VersionView } from '../../types/specs';
 import { domId } from './board';
+import { ImpactPanel } from './ImpactPanel';
 import {
   approvalIncomplete,
   approvalText,
@@ -127,6 +128,12 @@ function DecisionButtons({
  * but incomplete version for a holder of a role it still needs, D-A11). The digest shown is the one
  * an approval pins (REQ-11). Nothing here is green: an approved spec version is a person's decision
  * about a plan, not verified work.
+ *
+ * WS15 step B (A-19, P9 Amendment B-10): with `showImpact` (a server that reports the step B
+ * policy), the approved or superseded version offers its impact report: the latest version when it
+ * is approved or superseded, else the approved version apart from it; at most one per card. Each
+ * panel is keyed by its version's id (D-B103), so a new version mounts a fresh panel and never
+ * shows the report another version loaded.
  */
 export function ArtifactCard({
   entry,
@@ -138,6 +145,7 @@ export function ArtifactCard({
   blocks,
   busy,
   actions,
+  showImpact = false,
 }: {
   entry: CardEntry;
   /** The latest version's view (content, Markdown, findings), once loaded. */
@@ -149,6 +157,8 @@ export function ArtifactCard({
   blocks: CardBlocks;
   busy: boolean;
   actions: CardActions;
+  /** WS15 step B: offer the impact report of the approved or superseded version. */
+  showImpact?: boolean;
 }) {
   const title = artifactTitle(entry.kind, entry.epic_key);
   const headingId = domId('spec-card', entry.kind, entry.epic_key);
@@ -164,6 +174,9 @@ export function ArtifactCard({
   // The approved version when a newer one is the latest; it may still need a role (D-A11).
   const approvedApart = approved && latest && approved.id !== latest.id ? approved : null;
   const approvedApprover = !!approvedApart && decisionOffered(approvedApart, viewerId, viewerRole(approvedApart, who));
+  // WS15 step B (B-10): the one version whose impact report the card offers.
+  const latestImpact = showImpact && !!latest && (latest.status === 'approved' || latest.status === 'superseded');
+  const apartImpact = showImpact && !latestImpact && !!approvedApart;
   const newReason = blocks.draft ?? blocks.template;
   const shownReason =
     canEdit && startNew
@@ -200,6 +213,7 @@ export function ArtifactCard({
       </div>
       {draftedWith && <p className="mt-1 break-words text-sm text-surface-300">{`Drafted with ${draftedWith}`}</p>}
       {entry.optional && !latest && <p className="mt-1 max-w-prose text-sm text-surface-300">{OPTIONAL_BRIEF_TEXT}</p>}
+      {latestImpact && latest ? <ImpactPanel key={latest.id} specId={latest.spec_id} artifactId={latest.id} describedBy={headingId} /> : null}
 
       {latest && (
         <dl className="mt-3 grid gap-1.5 text-sm">
@@ -235,6 +249,9 @@ export function ArtifactCard({
             Version {approvedApart.version} stays the approved version until a newer one is approved.
           </p>
         ))}
+      {apartImpact && approvedApart ? (
+        <ImpactPanel key={approvedApart.id} specId={approvedApart.spec_id} artifactId={approvedApart.id} describedBy={headingId} />
+      ) : null}
       {approvedApprover && approvedApart && (
         <div className="mt-2 flex flex-wrap gap-2">
           <DecisionButtons

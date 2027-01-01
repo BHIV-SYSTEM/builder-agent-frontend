@@ -44,13 +44,16 @@ const STOPPED = ['test_failed', 'timed_out', 'blocked', 'cancelled', 'rejected',
  * The colour a status earns and who it waits on. Amber: a named person must act (the run owner,
  * or the reviewer); rose: stopped or sent back; emerald only for the distinct reviewer's local
  * acceptance; neutral while Builder plans or runs (never the register ink, which means "yours").
+ * An accepted run's colour follows its evidence origin (A-26 D-B40): emerald only for
+ * `actual_container_execution`, amber for `offline_test_double`, neutral without a known origin
+ * (run summaries carry none). Every other status ignores `origin`.
  */
-export function statusTone(status: string): { text: string; waitsOn: 'owner' | 'reviewer' | 'builder' | null } {
+export function statusTone(status: string, origin?: string | null): { text: string; waitsOn: 'owner' | 'reviewer' | 'builder' | null } {
   const waitsOn = status === 'completed_pending_review' ? 'reviewer'
     : ['planning', 'running'].includes(status) ? 'builder'
     : OWNER_WAITS.includes(status) ? 'owner' : null;
   if (STOPPED.includes(status)) return { text: 'text-rose-300', waitsOn };
-  if (status === 'accepted_local_review') return { text: 'text-emerald-300', waitsOn };
+  if (status === 'accepted_local_review') return { text: origin === 'actual_container_execution' ? 'text-emerald-300' : origin === 'offline_test_double' ? 'text-amber-300' : 'text-surface-200', waitsOn };
   if (waitsOn === 'owner' || waitsOn === 'reviewer') return { text: 'text-amber-300', waitsOn };
   return { text: 'text-surface-200', waitsOn };
 }

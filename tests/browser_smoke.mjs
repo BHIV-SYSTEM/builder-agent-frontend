@@ -19,6 +19,7 @@ import { runDocumentsWorkflow } from './documents_workflow.mjs';
 import { runSpecWorkflow, SPEC_DOUBLES } from './spec_workflow.mjs';
 import { runTerminalWorkflow, TERMINAL_DOUBLES } from './terminal_workflow.mjs';
 import { runModelProvidersWorkflow, MODEL_DOUBLES } from './model_providers_workflow.mjs';
+import { runSpecFullTrackWorkflow, SPEC_FULL_DOUBLES } from './spec_full_track_workflow.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 // Prefer ../upstream-backend when it exists: a workspace can also hold an older sibling checkout
@@ -50,7 +51,7 @@ const documentsOnly = process.argv.includes('--documents');
 if (documentsOnly && (daily || schemaRecovery)) throw new Error('Run --documents on its own.');
 // --specs runs only registration and the spec workflow (tests/spec_workflow.mjs, WS15 step A): Direct by
 // default, a track override, template drafts, approvals, readiness and a story run planned by the
-// labelled coding model double; the full suite runs it just before the terminal workflow.
+// labelled coding model double; the full suite runs it just before the full-track spec workflow.
 const specsOnly = process.argv.includes('--specs');
 if (specsOnly && (daily || schemaRecovery || documentsOnly)) throw new Error('Run --specs on its own.');
 // --terminal runs only registration and the sandbox terminal workflow (tests/terminal_workflow.mjs, WS14 v1):
@@ -63,6 +64,11 @@ if (terminalOnly && (daily || schemaRecovery || documentsOnly || specsOnly)) thr
 // the labelled coding model double, approved in the browser and never executed; the full suite runs it last.
 const modelsOnly = process.argv.includes('--models');
 if (modelsOnly && (daily || schemaRecovery || documentsOnly || specsOnly || terminalOnly)) throw new Error('Run --models on its own.');
+// --spec-full runs only registration and the full-track spec workflow (tests/spec_full_track_workflow.mjs, WS15 step B):
+// two epics, a wave of two stories, a stacked dependent story, the patch series and the focus monitor's switch, after
+// restarting the API with BHIV_BROWSER_STACKING=1; the full suite runs it after the spec workflow and before the terminal workflow.
+const specFullOnly = process.argv.includes('--spec-full');
+if (specFullOnly && (daily || schemaRecovery || documentsOnly || specsOnly || terminalOnly || modelsOnly)) throw new Error('Run --spec-full on its own.');
 const evidenceDir = process.env.BHIV_EVIDENCE_DIR
   ? path.resolve(process.env.BHIV_EVIDENCE_DIR)
   : path.join(root, 'review_packets/evidence');
@@ -160,6 +166,39 @@ try {
     // call in these suites goes to the offline double, so a low cap in the backend's own .env must not
     // fail the last workflows.
     CODING_MODEL_CALL_BUDGET: '50',
+    // WS15 step B (D-B26): the stacking fixture stays off unless the full-track workflow restarts the API with it, even
+    // when the shell exported the flag; restartApi's extraEnv still wins.
+    BHIV_BROWSER_STACKING: '',
+    // WS15 step B (D-B110): the 25 step B decision switches (A-7) and the spec model-call budget at their
+    // upstream-backend/.env.example defaults, so an operator's toggled backend .env cannot fail the browser suites;
+    // restartApi's extraEnv still wins, and the stacking fixture's in-process SPEC_STACK_EVIDENCE
+    // (tests/coding_browser_fixture.py) still applies when the full-track workflow turns it on.
+    SPEC_STACKED_BASE: 'true',
+    SPEC_STACK_RUN_CHOICE: 'status_run',
+    SPEC_STACK_MAX_BYTES: '128000',
+    SPEC_STACK_FOREIGN_RUNS: 'task_editors',
+    SPEC_STACK_EVIDENCE: 'real_only',
+    SPEC_PACKET_DEPENDENCY_NOTES: 'facts',
+    SPEC_UNORDERED_OVERLAP: 'fail',
+    SPEC_FOCUS_MONITOR: 'recommend',
+    SPEC_SWITCH_TEMPLATE: 'true',
+    SPEC_STOP_ON_PACKET_CHANGE: 'true',
+    SPEC_REVERIFY_ON_INTENT_CHANGE: 'true',
+    SPEC_REVERIFY_ON_BASE_CHANGE: 'true',
+    SPEC_REVERIFY_POLICY: 'editor_may_keep',
+    SPEC_INTENT_GAP_REPORTERS: 'editors_and_run_reviewer',
+    SPEC_DONE_GATE: 'every_story',
+    SPEC_DROP_NEEDS_REASON: 'true',
+    SPEC_DONE_EPICS: 'every_epic',
+    SPEC_DONE_PLAN_RULE: 'story_intent',
+    SPEC_DONE_LISTS_STORIES: 'true',
+    SPEC_PATCH_EXPORT: 'true',
+    SPEC_PATCH_DEFAULT_FORMAT: 'mbox',
+    SPEC_PATCH_INDEX_LINES: 'true',
+    SPEC_PATCH_MAX_BYTES: '4194304',
+    SPEC_PATCH_AUTHOR: 'Builder story export <story-export@builder.invalid>',
+    SPEC_PATCH_EXPORTERS: 'run_viewers',
+    SPEC_MODEL_CALL_BUDGET: '0',
     ...(daily ? { BHIV_BROWSER_FAKE_NIYANTRAN: '1' } : {}),
     GROQ_API_KEY: '',
     OPENROUTER_API_KEY: '',
@@ -331,6 +370,8 @@ try {
     await runTerminalWorkflow({ page, click, waitText, textVisible, until, uiBase, apiBase, evidenceDir, results, restartApi });
   } else if (modelsOnly) {
     await runModelProvidersWorkflow({ page, click, waitText, textVisible, until, uiBase, apiBase, evidenceDir, results });
+  } else if (specFullOnly) {
+    await runSpecFullTrackWorkflow({ page, click, waitText, textVisible, until, uiBase, apiBase, temporary, evidenceDir, results, restartApi });
   } else {
     await page.goto(uiBase + '/#/settings');
     await waitText('Database ready');
@@ -617,7 +658,10 @@ try {
     // WS15 step A: its own synthetic task and story run as the coding fixture owner. Template drafts and
     // the labelled coding model double only; the documents mode the API was left in is not used.
     await runSpecWorkflow({ page, click, waitText, textVisible, until, uiBase, apiBase, evidenceDir, results });
-    // WS14 sandbox terminal: runs after the spec workflow, because it restarts the API with two switches toggled
+    // WS15 step B full track: restarts the API with BHIV_BROWSER_STACKING=1 (the stacking repository and the test-only
+    // evidence switch) and without it at its end, so the workflows after it see the single arithmetic repository.
+    await runSpecFullTrackWorkflow({ page, click, waitText, textVisible, until, uiBase, apiBase, temporary, evidenceDir, results, restartApi });
+    // WS14 sandbox terminal: runs after the spec workflows, because it restarts the API with two switches toggled
     // (TERMINAL_REVIEWER_CAN_READ=true, TERMINAL_END_SESSION_ON_TIMEOUT=false). The labelled offline
     // terminal double only; no container.
     await runTerminalWorkflow({ page, click, waitText, textVisible, until, uiBase, apiBase, evidenceDir, results, restartApi });
@@ -640,7 +684,9 @@ try {
               ? 'browser-results-terminal.json'
               : modelsOnly
                 ? 'browser-results-models.json'
-                : 'browser-results.json',
+                : specFullOnly
+                  ? 'browser-results-spec-full.json'
+                  : 'browser-results.json',
     ),
     JSON.stringify(
       {
@@ -656,7 +702,9 @@ try {
                 ? 'registration and the terminal workflow only (--terminal)'
                 : modelsOnly
                   ? 'registration and the model providers workflow only (--models)'
-                  : 'full suite',
+                  : specFullOnly
+                    ? 'registration and the full-track spec workflow only (--spec-full)'
+                    : 'full suite',
         checks: results,
         provider: 'deterministic offline test double',
         niyantran: daily ? 'in-process FakeNiyantran test double (synthetic accounts and tasks, no network)' : 'off',
@@ -675,6 +723,18 @@ try {
           : 'WS7 steps 1a and 1b: Brief as DOCX and Packet as HTML built by the API process; uploads to a disposable blob store; document jobs by the backend\'s labelled offline test double (BHIV_BROWSER_DOCUMENTS=double), then the API restarted with BHIV_BROWSER_DOCUMENTS=double_slow (the same double, each job waiting about 4 s, for Cancel and typing during an import), then with BHIV_BROWSER_DOCUMENTS=unavailable (a runner whose docker executable does not exist); no document container ran',
         terminal_tools: daily || documentsOnly || specsOnly || modelsOnly ? 'not exercised' : TERMINAL_DOUBLES,
         model_doubles: daily || documentsOnly || specsOnly || terminalOnly ? 'not exercised' : MODEL_DOUBLES,
+        // --spec-full ran none of the workflows above: their keys keep their places and say so (the lines above
+        // stay as they are; src/modelDisplay.test.tsx pins the model_doubles line).
+        ...(specFullOnly
+          ? {
+              coding_runner: 'explicit offline test double: the three story runs were executed by the labelled runner double (completion origin offline_test_double) and the focus-monitor run was planned only; no real container execution',
+              spec_tools: 'not exercised',
+              document_tools: 'not exercised',
+              terminal_tools: 'not exercised',
+              model_doubles: 'not exercised',
+            }
+          : {}),
+        spec_full_tools: daily || documentsOnly || specsOnly || terminalOnly || modelsOnly ? 'not exercised' : SPEC_FULL_DOUBLES,
         transport: 'real HTTP',
         database: schemaRecovery
           ? 'temporary legacy SQLite upgraded with a verified backup'

@@ -17,6 +17,7 @@ import { allContainerRuns, originsOf } from '../components/coding/evidence';
 import { FilesView } from '../components/coding/FilesView';
 import { IntakeForm } from '../components/coding/IntakeForm';
 import { AgentIdentity, ExecutionSummary, IntegrityFlags, RunTimeline } from '../components/coding/RunActivity';
+import { RunFocusNotice } from '../components/coding/RunFocusNotice';
 import {
   feedbackFor, finishAction, finishExport, initialActions, PAGE_KEY, relabelAction, scopeKey, setMessage, startAction, startExport,
   type ActionState, type Scope,
@@ -26,6 +27,8 @@ import { RunStepper } from '../components/coding/RunStepper';
 import { groupRunsByTurn, runBandTurn, runHolders, RUN_GROUPS, statusTone } from '../components/coding/runTurns';
 import { codeClass, factLabelClass, fieldClass, hintClass, labelClass } from '../components/coding/ui';
 import { HolderMarker, initialsOf, TurnBand } from '../components/route';
+import { REPORT_GAP, stackedSourceSuffix } from '../components/specs/stepB';
+import { StoryActionDialog } from '../components/specs/StoryActionDialog';
 import { TerminalPanel } from '../components/terminal/TerminalPanel';
 import { TAB_LABEL, TESTS_TAB_LABEL, terminalTabVisible, type TerminalAccess } from '../components/terminal/terminal';
 import { useAuth } from '../context/AuthContext';
@@ -95,6 +98,9 @@ const DECISION: Record<string, { text: string; tone: string }> = {
   reject: { text: 'rejected', tone: 'text-rose-300' },
   request_revision: { text: 'revision requested', tone: 'text-rose-300' },
 };
+// WS15 step B (P10 Amendment B-10, D-B100 N-2): the line beside the button once the server recorded
+// a story's intent gap; the words of the Spec tab's notice, copied so this page never imports SpecPanel.
+const gapRecordedText = (key: string) => `Story ${key}: the intent gap is recorded.`;
 
 /** Busy, error and retry notices for one action; rendered next to the control that caused them. */
 function Feedback({ busy, error, notice }: { busy?: string; error?: string; notice?: string }) {
@@ -144,6 +150,32 @@ export function reviewHint({ commentShort, status, acceptRefusal, acceptDoubleNo
   return `Your decision and feedback are recorded with your account.${acceptDoubleNote ? ` ${acceptDoubleNote}` : ''}`;
 }
 
+/**
+ * Whether the run page offers its intent-gap report (WS15 step B, A-20, D-B15): to the run's owner
+ * and its reviewer, for a story run (a task-linked run with a story key, the Story link's own
+ * condition). The page cannot know whether the owner still edits the task, so the server decides
+ * who may report, and its refusal is the answer (D-B73, D-B88).
+ */
+export function intentGapOffered(run: Pick<CodingRun, 'owner_id' | 'reviewer_id' | 'details'>, viewerId: string | null | undefined): boolean {
+  if (!viewerId || (viewerId !== run.owner_id && viewerId !== run.reviewer_id)) return false;
+  return !!run.details.assignment.task_id && !!run.details.story_context?.story_key;
+}
+
+/**
+ * Whether the run page shows its intent-gap report now (D-B105, review F1-3): `intentGapOffered`,
+ * and only once this run's focus view answered (GET /coding/runs/{id}/focus with 200 and any body,
+ * an off view included), which proves the server has step B. A server without step B has neither
+ * route, so its run page stays as it was. While reports are off (D-B44) the view still answers, so
+ * the button stays and the server's refusal is the answer.
+ */
+export function intentGapShown(
+  run: Pick<CodingRun, 'id' | 'owner_id' | 'reviewer_id' | 'details'>,
+  viewerId: string | null | undefined,
+  focusAnsweredFor: string | null,
+): boolean {
+  return focusAnsweredFor === run.id && intentGapOffered(run, viewerId);
+}
+
 const reducedMotion = () => typeof window !== 'undefined' && !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 /** Keeps the newer of two copies of the same run (a slow response never rolls the view back). */
 const newer = (previous: CodingRun | null, next: CodingRun) => (previous && previous.id === next.id && previous.revision > next.revision ? previous : next);
@@ -183,6 +215,11 @@ export function CodingPage() {
   const [accountNames, setAccountNames] = useState<Record<string, string>>({});
   // Whether the run's reviewer may read its sandbox terminal (the server's answer, once per run).
   const [terminalAccess, setTerminalAccess] = useState<{ runId: string; access: TerminalAccess } | null>(null);
+  // WS15 step B: the run whose intent-gap dialog is open, and the recorded report's line (by run).
+  const [gapFor, setGapFor] = useState<string | null>(null);
+  const [gapNotice, setGapNotice] = useState<{ runId: string; text: string } | null>(null);
+  // D-B105: the run whose focus view answered (so the server has step B); the report waits for it.
+  const [focusAnswered, setFocusAnswered] = useState<string | null>(null);
   const requestedNames = useRef(new Set<string>());
   const session = useRef(0);
   const selection = useRef(0);
@@ -508,8 +545,9 @@ export function CodingPage() {
   });
   const holders = run ? runHolders(run, user?.id, nameOf) : undefined;
   const band = run ? runBandTurn(run, user?.id, nameOf, guidance || (agentBlocked ? 'The pinned agent version is no longer active, so this run cannot take its next owner step.' : codingStatus(run.status))) : null;
-  const tone = run ? statusTone(run.status) : null;
+  const tone = run ? statusTone(run.status, run.details.completion?.origin ?? null) : null;
   const goal = run?.details.assignment.goal?.trim() || '';
+  const storyKey = run?.details.story_context?.story_key || null;
   const goalOpen = !!run && goalOpenFor === run.id;
   const ownerSteps = owner && !!run && (canGenerate || ['awaiting_approval', 'approved', 'running'].includes(run.status));
   const cancellable = !!run && CANCELLABLE.includes(run.status);
@@ -670,13 +708,16 @@ export function CodingPage() {
             {/* A story run (WS15 step A): its story, linked to the task's Spec tab. */}
             {run.details.assignment.task_id && run.details.story_context?.story_key && <li className="min-w-0 max-w-full"><Link to={`/tasks/${encodeURIComponent(run.details.assignment.task_id)}?tab=spec`} className="inline-flex max-w-full flex-wrap items-baseline gap-x-1.5 rounded-sm text-brand-300 underline-offset-2 hover:underline">
               <span className={factLabelClass}>Story</span><span className={codeClass}>{run.details.story_context.story_key}</span></Link></li>}
+            {intentGapShown(run, user?.id, focusAnswered) && <li className="min-w-0 max-w-full"><Button type="button" size="sm" variant="outline" onClick={() => setGapFor(run.id)}>{REPORT_GAP}</Button>{gapNotice?.runId === run.id && <span role="status" className="ml-2 text-surface-300">{gapNotice.text}</span>}</li>}
             {projectId && <li className="min-w-0 max-w-full"><Link to={`/workspace?project=${encodeURIComponent(projectId)}`} className="inline-flex max-w-full flex-wrap items-baseline gap-x-1.5 rounded-sm text-brand-300 underline-offset-2 hover:underline">
               <span className={factLabelClass}>Project</span><span className="break-all">{projectNames[projectId] || projectId.slice(0, 8)}</span></Link></li>}
-            <ContextItem label="Source"><span className={`${codeClass} break-all text-surface-100`}>{run.details.assignment.repository_id}@{run.details.snapshot.commit.slice(0, 12)}</span></ContextItem>
+            <ContextItem label="Source"><span className={`${codeClass} break-all text-surface-100`}>{run.details.assignment.repository_id}@{run.details.snapshot.commit.slice(0, 12)}{stackedSourceSuffix(run.details.snapshot.stack)}</span></ContextItem>
             <ContextItem label="Agent"><span className={`${codeClass} break-all text-surface-100`}>{run.details.agent.id}@{run.details.agent.version}</span><span className="text-surface-300">({registryTag(run.details.agent.registry_status)})</span></ContextItem>
             {/* WS16: a profile with a key label reads "declared · Plan credits" (the pinned profile names its key label, never a key). */}
             <ContextItem label="Model"><span className={`${codeClass} break-all text-surface-100`}>{run.details.model.provider}/{run.details.model.model}</span><span className="text-surface-400">{`declared${modelContextSuffix(run.details.model)}`}</span></ContextItem>
           </ul>
+          {gapFor === run.id && storyKey && <StoryActionDialog id="coding-intent-gap" mode="report" storyKey={storyKey} returnFocus={() => [runHeading.current]} onClose={() => setGapFor(null)}
+            onSend={async (reason) => { await codingApi.reportIntentGap(run.id, reason); setGapNotice({ runId: run.id, text: gapRecordedText(storyKey) }); }} />}
           <RunStepper views={stepperFor(run.status, { ...runFacts(run), agentInactive })} holders={holders} />
         </header>
 
@@ -733,6 +774,8 @@ export function CodingPage() {
           </TurnBand>
         </div>
 
+        {/* WS15 step B: the focus monitor's notice, above the tab bar and outside it (it never sticks). */}
+        <RunFocusNotice key={run.id} run={run} actorName={id => (id && id === user?.id ? 'you' : (id && nameOf(id)) || (id ? `account ${id.slice(0, 8)}` : 'an unknown account'))} onAnswered={setFocusAnswered} />
         <div ref={tabsTop} aria-hidden="true" className="h-0 shrink-0" />
         <div data-testid="coding-tab-bar" className="shrink-0 border-b border-surface-800 lg:sticky lg:top-0 lg:z-10 lg:bg-surface-900">
           {stuck && <p className="hidden min-w-0 truncate px-4 pt-2 text-surface-300 lg:block">

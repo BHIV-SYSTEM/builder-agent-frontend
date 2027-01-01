@@ -1,18 +1,22 @@
-import { useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
 import { RefreshCw } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { Button } from '../common/Button';
 import { FIELD_HINT_CLASS } from '../common/fieldStyles';
+import { codeClass, toneBox, toneText } from '../coding/ui';
 import { ApiError } from '../../services/api';
 import { errorCode } from '../../services/coding';
 import * as specsApi from '../../services/specs';
 import {
   TRACKS,
   type ModelDraftResult,
+  type RevisionRef,
   type SpecConfig,
   type SpecDocument,
   type SpecState,
   type SpecTrack,
+  type TaskFocus,
+  type TaskFocusDirect,
   type Track,
   type TriageHistory,
   type VersionSummary,
@@ -22,11 +26,16 @@ import { whenText } from '../tasks/format';
 import { modelCallSummary } from '../models/modelText';
 import { ArtifactCard, type CardBlocks, type CardEntry } from './ArtifactCard';
 import { ArtifactEditor, DraftConflict } from './ArtifactEditor';
-import { storyStatuses } from './board';
+import { storySatisfied, storyStatuses } from './board';
+import { FocusNotice } from './FocusNotice';
 import { approvalIncomplete, artifactTitle, countsAsApproved, humanCode, requiredRolesText, stillNeedsText, trackLabel } from './labels';
+import { PatchSeriesCard } from './PatchSeriesCard';
 import { ReactivateDialog, REACTIVATE_SPEC } from './ReactivateDialog';
 import { ReadinessCard } from './ReadinessCard';
-import { StoryBoard } from './StoryBoard';
+import { SWITCHES_SUMMARY, coverageText, policyRows } from './stepB';
+import { StoryActionDialog } from './StoryActionDialog';
+import { StoryBoard, type StoryActionMode } from './StoryBoard';
+import { SwitchDialog } from './SwitchDialog';
 import { KEEP_DIRECT_TEXT, TrackDialog, TriageCard, type TrackChangeLoad } from './TriageCard';
 
 export const SPEC_TITLE_ID = 'spec-title';
@@ -63,6 +72,8 @@ export interface SpecPanelSeed {
   versions?: VersionView[];
   /** The newest track change (GET .../events), as the panel loads it when the tracks differ. */
   trackChange?: TrackChangeLoad | null;
+  /** WS15 step B: the task's focus view (GET /specs/focus?task_id=), as the panel loads it. */
+  focus?: TaskFocus | null;
 }
 
 type LoadState =
@@ -167,6 +178,65 @@ export function draftOutcome(result: ModelDraftResult, title: string): Message {
   return { tone: failed ? 'error' : 'notice', text: `${title}: ${text}${summary ? ` Model: ${summary}.` : ''}` };
 }
 
+/** WS15 step B (P9 Amendment B-6): the panel's notice once the server recorded a story action. */
+export const intentGapRecordedText = (storyKey: string) => `Story ${storyKey}: the intent gap is recorded.`;
+export const acceptanceKeptText = (storyKey: string) =>
+  `Story ${storyKey}: the acceptance is kept without a new run (not re-verified).`;
+
+/**
+ * A story action with a person's reason (A-7, A-26 CR-5, P9 Amendment B-6): POST .../intent-gap or
+ * .../keep-acceptance with the spec's expected_revision. Resolves with the panel's notice once the
+ * server recorded it; throws the server's refusal (the dialog shows it).
+ */
+export async function sendStoryAction(spec: RevisionRef, storyKey: string, mode: StoryActionMode, reason: string): Promise<string> {
+  if (mode === 'report') {
+    await specsApi.reportIntentGap(spec, storyKey, { reason });
+    return intentGapRecordedText(storyKey);
+  }
+  await specsApi.keepAcceptance(spec, storyKey, reason);
+  return acceptanceKeptText(storyKey);
+}
+
+/**
+ * D-B107 (review F2-3): whether a refused story action closes its dialog. A keep refused with 409
+ * revision_conflict means the spec changed behind the dialog: the panel reloads, then closes the
+ * dialog and shows the refusal in its error line, so the person opens the keep action again on the
+ * content they can now see (a retry from the open dialog would send the reloaded revision, and a
+ * keep could land on content the person never saw). A report, and every other refusal of a keep,
+ * stays in the dialog with its text (P9 Amendment B-6).
+ */
+export function closesOnRefusal(mode: StoryActionMode, error: unknown): boolean {
+  return mode === 'keep' && error instanceof ApiError && error.status === 409 && errorCode(error) === 'revision_conflict';
+}
+
+/** The panel's error line after such a refusal: the server's words, then a failed reload beside them. */
+export function refusalMessage(error: unknown, stale: string | null): Message {
+  const text = failureText(error);
+  return { tone: 'error', text: stale ? `${text} ${stale}` : text };
+}
+
+/**
+ * The person's decision on the focus monitor's recommendation (A-13, P9 Amendment B-8): POST
+ * /specs/switch with the request key of the task, the run and the track. Resolves with the panel's
+ * notice (the Track dialog's words); throws the server's refusal (the dialog shows it).
+ */
+export async function switchFromFocus({
+  taskId,
+  runId,
+  track,
+  reason,
+}: {
+  taskId: string;
+  runId: string;
+  track: Track;
+  reason: string;
+}): Promise<string> {
+  await specsApi.switchTrack({ taskId, runId, track, reason });
+  return track === 'direct'
+    ? `${trackLabel('direct')} is recorded as your choice. No spec is created.`
+    : `${trackLabel(track)} is recorded as your choice and the spec is started.`;
+}
+
 /** The epic keys of an approved requirements view, in document order. */
 function epicKeysOf(view: VersionView | undefined): string[] {
   const epics = (view?.content as { epics?: unknown } | null | undefined)?.epics;
@@ -237,6 +307,12 @@ export function cardBlocks({
  * a refusal is shown in its words. A candidate account sees a note and nothing is requested. An
  * abandoned spec offers its task editors Reactivate spec (a reason, then PATCH with the spec's
  * expected_revision).
+ *
+ * WS15 step B (A-19, P9): the focus monitor's notice and its switch dialog for a Direct task, each
+ * approved version's impact report, the story rows' reasons, planned stacks and story actions, the
+ * done coverage, the patch series and the server's switches. Each shows only with the server's data
+ * for it (the impact report, the story actions, the patch series and the switches only for a server
+ * that reports its step B `policy`), so a step A server keeps today's markup (REQ-35).
  */
 export function SpecPanel({
   taskId,
@@ -280,6 +356,10 @@ export function SpecPanel({
   const [dialog, setDialog] = useState<{ preset: Track | null } | null>(null);
   const [reactivating, setReactivating] = useState(false);
   const [trackChange, setTrackChange] = useState<TrackChangeLoad | null>(() => initial?.trackChange ?? null);
+  // WS15 step B: the task's focus view, the story action and the switch dialog on screen.
+  const [focus, setFocus] = useState<TaskFocus | null>(() => initial?.focus ?? null);
+  const [storyAction, setStoryAction] = useState<{ key: string; mode: StoryActionMode } | null>(null);
+  const [switching, setSwitching] = useState<TaskFocusDirect | null>(null);
   // Reload spec also retries version views that failed to load.
   const [reloads, setReloads] = useState(0);
   const live = useRef(true);
@@ -300,13 +380,16 @@ export function SpecPanel({
     const seq = ++sequence.current;
     setRefreshing(true);
     try {
-      const [config, triage, state] = await Promise.all([
+      const [config, triage, state, taskFocus] = await Promise.all([
         specsApi.getConfig(),
         specsApi.getTriage(taskId),
         specsApi.getSpecForTask(taskId),
+        // WS15 step B: a failed read only means "not reported" (an older server has no focus view).
+        specsApi.taskFocus(taskId).catch(() => null),
       ]);
       if (!live.current || seq !== sequence.current) return null;
       setLoad({ status: 'ready', config, triage, state });
+      setFocus(taskFocus);
       return null;
     } catch (error) {
       if (!live.current || seq !== sequence.current) return null;
@@ -432,6 +515,10 @@ export function SpecPanel({
   const requirementsView = approvedRequirements ? versions[versionKey(approvedRequirements)] : undefined;
   const cards = state ? specCards(state, epicKeysOf(requirementsView)) : [];
   const statuses = state ? storyStatuses(state.story_sets) : {};
+  // WS15 step B: the server's `satisfied` per story (B-4), the done coverage (B-12) and its switches (B-3).
+  const satisfied = state ? storySatisfied(state.story_sets) : {};
+  const coverage = state ? coverageText(state.coverage) : null;
+  const policy = config?.policy ?? null;
 
   const onStart = (track: SpecTrack) =>
     void act('Starting the spec', async () => {
@@ -623,6 +710,14 @@ export function SpecPanel({
             onChoose={(track) => setDialog({ preset: track })}
             onKeepDirect={() => setMessage({ tone: 'notice', text: KEEP_DIRECT_TEXT })}
           />
+          <FocusNotice
+            focus={focus}
+            canEdit={canEdit}
+            archived={archived}
+            busy={!!busy}
+            actorName={(accountId) => actorName(accountId, viewerId, nameOf)}
+            onReview={(direct) => setSwitching(direct)}
+          />
           {state && spec && (
             <>
               <div className="space-y-1 text-sm text-surface-300">
@@ -692,9 +787,11 @@ export function SpecPanel({
                     blocks={cardBlocks({ entry, state, config, canEdit, archived })}
                     busy={!!busy}
                     actions={actions}
+                    showImpact={!!policy}
                   />
                 );
               })}
+              {coverage && <p className={`max-w-prose text-sm ${toneText.neutral}`}>{coverage}</p>}
               {state.story_sets.map((set) => (
                 <div key={set.stories_artifact_id} className="space-y-4">
                   <ReadinessCard set={set} />
@@ -706,10 +803,34 @@ export function SpecPanel({
                     hardCap={config?.packet.hard ?? null}
                     canEdit={canEdit}
                     archived={archived}
+                    satisfied={satisfied}
+                    policy={policy}
+                    onAction={(key, mode) => setStoryAction({ key, mode })}
                   />
                 </div>
               ))}
+              {/* D-B106: the board's story statuses label a kept or advisory acceptance in the preview. */}
+              {policy && state.story_sets.length > 0 && <PatchSeriesCard specId={spec.id} policy={policy} statuses={statuses} />}
             </>
+          )}
+          {/* WS15 step B (A-19, A-26 CR-18): the server's switches with their setting names, so a person sees what can be toggled. */}
+          {config && config.policy && (
+            <details className="text-sm">
+              <summary className="cursor-pointer font-medium text-brand-300">{SWITCHES_SUMMARY}</summary>
+              {(config.policy_deviations ?? []).map((item, index) => (
+                <p key={`${item.setting}-${index}`} role="note" className={`mt-2 max-w-prose rounded-md border p-3 text-sm ${toneBox.warning}`}>
+                  {item.text}
+                </p>
+              ))}
+              <dl className="mt-2 grid gap-x-4 gap-y-1 sm:grid-cols-[auto_minmax(0,1fr)]">
+                {policyRows(config.policy).map((row) => (
+                  <Fragment key={row.setting}>
+                    <dt className={`${codeClass} text-surface-200`}>{row.setting}</dt>
+                    <dd className="min-w-0 break-words text-surface-100">{row.value}</dd>
+                  </Fragment>
+                ))}
+              </dl>
+            </details>
           )}
         </div>
       )}
@@ -769,6 +890,56 @@ export function SpecPanel({
             }
           }}
           onClose={() => setDialog(null)}
+        />
+      )}
+      {storyAction && spec && (
+        <StoryActionDialog
+          id="spec-story-action-dialog"
+          mode={storyAction.mode}
+          storyKey={storyAction.key}
+          returnFocus={() => [document.getElementById(SPEC_TITLE_ID)]}
+          onClose={() => setStoryAction(null)}
+          // Built at render from the current spec: a report retried after 409 revision_conflict sends the reloaded revision; a keep closes (D-B107).
+          onSend={async (reason) => {
+            let notice: string;
+            try {
+              notice = await sendStoryAction(spec, storyAction.key, storyAction.mode, reason);
+            } catch (error) {
+              if (closesOnRefusal(storyAction.mode, error)) {
+                // D-B107: a keep on content that changed meanwhile: reload, then close and say why in the panel.
+                const stale = await refresh(true);
+                if (live.current) {
+                  setStoryAction(null);
+                  setMessage(refusalMessage(error, stale));
+                }
+                throw new Error(failureText(error));
+              }
+              // Shown in the dialog in the server's words; the panel reloads (a conflict means the spec moved on).
+              void refresh(true);
+              throw new Error(failureText(error));
+            }
+            await settle(notice);
+          }}
+        />
+      )}
+      {switching && (
+        <SwitchDialog
+          direct={switching}
+          returnFocusId={SPEC_TITLE_ID}
+          onConfirm={async (track, reason) => {
+            let notice: string;
+            try {
+              notice = await switchFromFocus({ taskId, runId: switching.run_id, track, reason });
+            } catch (error) {
+              // Shown in the dialog in the server's words; the reload shows a decision that was recorded meanwhile.
+              void refresh(true);
+              throw new Error(failureText(error));
+            }
+            await settle(notice);
+            setSwitching(null);
+            focusIfLost();
+          }}
+          onClose={() => setSwitching(null)}
         />
       )}
     </div>
