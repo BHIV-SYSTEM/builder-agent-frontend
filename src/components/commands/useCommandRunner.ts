@@ -1,7 +1,9 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { commandFailure, commandsApi } from '../../services/commands';
 import { dailyApi } from '../../services/daily';
 import { isIntegrationDisabled, niyantranErrorText } from '../../services/niyantran';
+import { normalizeReportSummary } from '../../services/reports';
+import { BANNER } from '../reports/reportText';
 import { rememberCommand } from './parse';
 import type { CommandContextRef, InvokeResponse } from '../../types/commands';
 import type { AimPreview, DailyStartResult, DailyStopResult } from '../../types/daily';
@@ -41,9 +43,39 @@ export async function previewAgain(taskIds: string[]): Promise<AimPreview | { er
   }
 }
 
+/** The advisory review commands (Stage 2 part 3, A-18). */
+const REVIEW_COMMANDS: readonly string[] = ['review', 'security', 'audit'];
+
+/** Whether `name` is one of the advisory review commands /review, /security and /audit. */
+export const isReviewCommand = (name: string | null): boolean => name !== null && REVIEW_COMMANDS.includes(name);
+
+/**
+ * A-18's running text, one function of the command name (D-R116 item 3): invokeMessage's running branch,
+ * and the running line the Checks tab and the task bar's Checks group show while a check waits for its
+ * answer. The apostrophe is the typographic one (U+2019).
+ */
+export const checkRunningText = (name: string): string => `/${name} is running. Its report appears on the run’s Checks tab.`;
+
+/** The running line while `busy` names a review command (D-R116 item 3), else null (any other command, or none). */
+export function checkRunningLine(busy: string | null): string | null {
+  return busy !== null && isReviewCommand(busy) ? checkRunningText(busy) : null;
+}
+
 /** What an answered invocation means, in words (the server's own notes where it gave them). */
 export function invokeMessage(response: InvokeResponse): RunMessage {
   const replay = response.replayed ? 'This command already ran with the same request; showing its recorded result. ' : '';
+  if (isReviewCommand(response.command)) {
+    if (response.status === 'queued' || response.status === 'running')
+      return { kind: 'notice', text: `${replay}${checkRunningText(response.command)}` };
+    if (response.status === 'completed') {
+      const report = normalizeReportSummary(record(response.data)?.report);
+      if (report?.status === 'completed' && report.verdict_text)
+        return { kind: 'notice', text: `${replay}Report ready: ${report.verdict_text} ${BANNER}` };
+      if (report?.status === 'failed' && report.error_text)
+        return { kind: 'error', text: `${replay}The check failed: ${report.error_text} ${BANNER}` };
+      return { kind: 'notice', text: `${replay}Opening the report on the run’s Checks tab.` };
+    }
+  }
   if (['refused', 'failed', 'cancelled'].includes(response.status))
     return { kind: 'error', text: `/${response.command} was ${response.status} by the server.` };
   if (response.status === 'queued' || response.status === 'running' || response.status === 'waiting_input')
@@ -95,6 +127,17 @@ export function useCommandRunner({
   const [message, setMessage] = useState<RunMessage | null>(null);
   const [aim, setAim] = useState<{ preview: AimPreview; intro: string } | null>(null);
   const running = useRef(false);
+  // D-R116 item 2 (review F2-3; B-6): whether the surface that holds this runner is still mounted. An
+  // answer that arrives after it unmounted (the Checks tab or a task page left during a 5-minute check)
+  // is dropped: no route opens and no state is set. The server keeps its record all the same, so a
+  // report is listed on the run's Checks tab.
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
 
   const run = async (name: string, prompt: string, context: CommandContextRef): Promise<boolean> => {
     if (running.current) return false;
@@ -104,6 +147,7 @@ export function useCommandRunner({
     try {
       const response = await commandsApi.invoke({ command: name, prompt: prompt.trim() || undefined, context }, undefined, actorId);
       rememberCommand(name);
+      if (!mounted.current) return false;
       const said = invokeMessage(response);
       if (response.open?.kind === 'route') {
         navigate(response.open.to, { state: { notice: said.text, link: said.link ?? null } });
@@ -115,6 +159,7 @@ export function useCommandRunner({
           // A replayed /start carries no body (data: null), so its preview is read again: the same
           // read as "Preview and post AIM" (Niyantran's aim only; nothing is written).
           const again = await previewAgain(response.open.task_ids);
+          if (!mounted.current) return false;
           if ('error' in again) {
             setMessage({ kind: 'error', text: `${said.text} ${again.error}`, link: said.link });
             return false;
@@ -131,11 +176,11 @@ export function useCommandRunner({
       setMessage(said);
       return said.kind === 'notice';
     } catch (error) {
-      setMessage({ kind: 'error', text: commandFailure(error).text });
+      if (mounted.current) setMessage({ kind: 'error', text: commandFailure(error).text });
       return false;
     } finally {
       running.current = false;
-      setBusy(null);
+      if (mounted.current) setBusy(null);
     }
   };
 

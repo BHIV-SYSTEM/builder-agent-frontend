@@ -12,7 +12,7 @@ import { CommandInput } from './CommandInput';
 import { openCommandPalette } from './paletteEvents';
 import { submitInput } from './parse';
 import { useCommandList, type CommandListState } from './useCommandList';
-import { useCommandRunner, type RunMessage } from './useCommandRunner';
+import { checkRunningLine, isReviewCommand, useCommandRunner, type RunMessage } from './useCommandRunner';
 import type { CommandContextRef } from '../../types/commands';
 import type { DailyToday } from '../../types/daily';
 
@@ -21,6 +21,8 @@ export const TASK_BAR_ATTENDANCE_NOTE = 'Does not start or end your Niyantran at
 export const TASK_BAR_TITLE_ID = 'task-commands-title';
 /** The bar's "All commands (Ctrl+K)" button: always enabled, so focus can return to it. */
 export const TASK_BAR_ALL_COMMANDS_ID = 'task-commands-all';
+/** The Checks group's running line (D-R116 item 3): present and empty before a press, so its text is announced. */
+export const TASK_BAR_RUNNING_ID = 'task-bar-checks-running';
 
 /**
  * Where focus goes when the AIM preview opened by Start today closes. The button that opened it was
@@ -77,8 +79,25 @@ export interface TaskCommandBarViewProps {
   onSubmit: (raw: string) => boolean | Promise<boolean>;
 }
 
-function Group({ title, items, idBase, busy, onRun }: { title: string; items: PlacedCommand[]; idBase: string; busy: string | null; onRun: (name: string) => void }) {
+function Group({
+  title,
+  items,
+  idBase,
+  busy,
+  onRun,
+  runningId,
+}: {
+  title: string;
+  items: PlacedCommand[];
+  idBase: string;
+  busy: string | null;
+  onRun: (name: string) => void;
+  /** The Checks group's running line (D-R116 item 3); the other groups have none. */
+  runningId?: string;
+}) {
   const reasonId = (item: PlacedCommand) => `${idBase}-${item.name}-reason`;
+  // A-18's running text while one of the review commands waits for its answer; /start and /stop have none.
+  const runningLine = runningId ? checkRunningLine(busy) : null;
   return (
     <div role="group" aria-labelledby={`${idBase}-title`} className="min-w-0 space-y-2">
       <h3 id={`${idBase}-title`} className="text-sm font-semibold text-surface-200">
@@ -92,6 +111,7 @@ function Group({ title, items, idBase, busy, onRun }: { title: string; items: Pl
               variant={item.available ? 'secondary' : 'outline'}
               disabled={busy !== null}
               describedBy={reasonId(item)}
+              runningId={runningLine !== null && isReviewCommand(item.name) ? runningId : undefined}
               onRun={onRun}
             />
             {!item.available && (
@@ -102,6 +122,11 @@ function Group({ title, items, idBase, busy, onRun }: { title: string; items: Pl
           </li>
         ))}
       </ul>
+      {runningId && (
+        <p id={runningId} role="status" className={runningLine !== null ? 'max-w-prose break-words text-sm text-surface-300' : 'sr-only'}>
+          {runningLine}
+        </p>
+      )}
     </div>
   );
 }
@@ -141,6 +166,7 @@ export function TaskCommandBarView({ list, busy, message, day, onRun, onSubmit }
               idBase={`task-bar-${group.placement.split('.')[1]}`}
               busy={busy}
               onRun={(name) => onRun(name, '')}
+              runningId={group.placement === 'task_bar.checks' ? TASK_BAR_RUNNING_ID : undefined}
             />
             {group.placement === 'task_bar.today' && (
               <p className="text-sm text-surface-300">

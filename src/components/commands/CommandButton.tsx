@@ -32,6 +32,12 @@ export const PLACEMENT_DEFAULTS: Record<string, { name: string; label: string }[
     { name: 'uiux', label: 'UI/UX mode' },
     { name: 'backend', label: 'Backend mode' },
   ],
+  // Stage 2 part 3 (D-R23): the Coding run page's Checks tab, laid out while the registry loads.
+  'coding_run.checks': [
+    { name: 'review', label: 'Review' },
+    { name: 'security', label: 'Security' },
+    { name: 'audit', label: 'Audit' },
+  ],
   // Stage 2 part 1b: /docx, /pdf, /ocr and /html have no registry button (button: null). Their
   // controls are the Exports sheet's Brief as PDF and the Editor's document actions, so the
   // handover.exports and editor.top_bar placements are gone.
@@ -78,10 +84,19 @@ export function groupedReasons(items: PlacedCommand[]): string[] {
   return [...groups].map(([reason, labels]) => (labels.length === items.length ? reason : `${reason} (${labels.join(', ')})`));
 }
 
+/**
+ * The ids a registry button names in aria-describedby: its reason's while it is unavailable, then a
+ * running line's while a check waits for its answer (D-R116 item 3); none otherwise.
+ */
+export function commandDescribedBy(available: boolean, describedBy?: string, runningId?: string): string | undefined {
+  return [available ? undefined : describedBy, runningId].filter((id): id is string => !!id).join(' ') || undefined;
+}
+
 /** One registry button. An available one opens the palette on its command (to add a prompt and run it). */
 export function CommandButton({
   item,
   describedBy,
+  runningId,
   variant = 'outline',
   size = 'sm',
   onRun,
@@ -89,6 +104,8 @@ export function CommandButton({
 }: {
   item: PlacedCommand;
   describedBy?: string;
+  /** The running line's id while a check waits for its answer (D-R116 item 3), available or not. */
+  runningId?: string;
   variant?: ButtonVariant;
   size?: ButtonSize;
   onRun?: (name: string) => void;
@@ -100,7 +117,7 @@ export function CommandButton({
       variant={variant}
       size={size}
       disabled={disabled || !item.available}
-      aria-describedby={item.available ? undefined : describedBy}
+      aria-describedby={commandDescribedBy(item.available, describedBy, runningId)}
       data-command={item.name}
       onClick={() => (onRun ? onRun(item.name) : openCommandPalette({ query: `/${item.name}` }))}
     >

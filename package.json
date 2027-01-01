@@ -15,7 +15,8 @@
     "test:browser:specs": "node tests/browser_smoke.mjs --specs",
     "test:browser:spec-full": "node tests/browser_smoke.mjs --spec-full",
     "test:browser:terminal": "node tests/browser_smoke.mjs --terminal",
-    "test:browser:models": "node tests/browser_smoke.mjs --models"
+    "test:browser:models": "node tests/browser_smoke.mjs --models",
+    "test:browser:reviews": "node tests/browser_smoke.mjs --reviews"
   },
   "dependencies": {
     "@codemirror/lang-css": "^6.2.1",

@@ -28,9 +28,16 @@ const INVOKE_TIMEOUT_MS = 45000;
  * retry after a lost answer safe.
  */
 const STOP_INVOKE_TIMEOUT_MS = 300000;
+/**
+ * D-R42: /review, /security and /audit wait for one model call (a Claude or OpenAI review may take up
+ * to 240 s), so they get 5 minutes too. Their Idempotency-Key makes a retry after a lost answer safe:
+ * it is answered from the server's record.
+ */
+const REVIEW_INVOKE_TIMEOUT_MS = 300000;
 const LIST_TIMEOUT_MS = 20000;
-/** The browser's deadline for one invocation of a command (D-W76). */
-export const invokeTimeoutMs = (command: string) => (command === 'stop' ? STOP_INVOKE_TIMEOUT_MS : INVOKE_TIMEOUT_MS);
+/** The browser's deadline for one invocation of a command (D-W76; the review commands D-R42). */
+export const invokeTimeoutMs = (command: string) =>
+  command === 'stop' ? STOP_INVOKE_TIMEOUT_MS : ['review', 'security', 'audit'].includes(command) ? REVIEW_INVOKE_TIMEOUT_MS : INVOKE_TIMEOUT_MS;
 
 export const GLOBAL_CONTEXT: CommandContextRef = { kind: 'global', id: null };
 const KINDS: CommandContextKind[] = ['global', 'task', 'run', 'project', 'session'];

@@ -8,7 +8,7 @@ import type { DataUseProvider } from '../../types/models';
 
 /** Google's terms for Gemini requests, in Builder's words (the server sends the same notice). */
 export const DATA_USE_NOTICE =
-  'Builder sends model requests (coding plans, task guidance and drafts) to Google Gemini. On a paid key Google logs them for a limited time to detect misuse; on an unpaid key Google may use them to improve its products, and people may read them.';
+  'Builder sends model requests (coding plans, task guidance, drafts and review reports) to Google Gemini. On a paid key Google logs them for a limited time to detect misuse; on an unpaid key Google may use them to improve its products, and people may read them.';
 /*
  * What the gate does, in words, from the server's own view (GET /agent/data-use). A newer server
  * reports `synthetic_data_classes`: its repository mark covers only the repository's files and the
@@ -105,7 +105,7 @@ const CLASS_NAMES: Record<string, string> = {
   task_text: 'task text',
 };
 const SCOPE_TEXT: Record<string, string> = {
-  all_gemini_calls: 'Every Gemini call that carries real content: coding plans, task guidance and Builder Workspace source proposals.',
+  all_gemini_calls: 'Every Gemini call that carries real content: coding plans, task guidance, Builder Workspace source proposals, spec drafts and review reports.',
 };
 
 export type DataUseState =

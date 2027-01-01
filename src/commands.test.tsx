@@ -300,7 +300,7 @@ describe('Command service', () => {
     expect(new Headers(bare.mock.calls[0][1].headers).get('Idempotency-Key')).toBe('fixed-key-123');
   });
 
-  it('gives /stop the end-of-day drafts’ 5-minute window and every other command 45 s (D-W76)', async () => {
+  it('gives /stop the end-of-day drafts’ 5-minute window and every other command except /review, /security and /audit 45 s (D-W76)', async () => {
     expect(invokeTimeoutMs('stop')).toBe(300000);
     expect(invokeTimeoutMs('start')).toBe(45000);
     expect(invokeTimeoutMs('help')).toBe(45000);
@@ -572,7 +572,7 @@ describe('Registry buttons of later workstreams (AT-WS3-22)', () => {
       expect(view(placement)).toBe('');
       expect(view(placement, { status: 'loading' })).toBe('');
     }
-    expect(Object.keys(PLACEMENT_DEFAULTS)).toEqual(['task_bar.today', 'task_bar.session', 'task_bar.checks', 'intake.agent_version', 'workspace.toolbar']);
+    expect(Object.keys(PLACEMENT_DEFAULTS)).toEqual(['task_bar.today', 'task_bar.session', 'task_bar.checks', 'intake.agent_version', 'workspace.toolbar', 'coding_run.checks']);
     // Before the registry answers: the same labels, disabled, saying the check is running.
     const loading = view('workspace.toolbar', { status: 'loading' });
     expect(text(loading)).toContain(LOADING_REASON);

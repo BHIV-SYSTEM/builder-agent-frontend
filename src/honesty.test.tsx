@@ -616,7 +616,7 @@ describe('Model data use in Settings (AT-WS0-22)', () => {
     const notAttested = renderToStaticMarkup(<ModelDataUseView state={{ status: 'ready', view: DATA_USE }} onRetry={() => {}} />);
     const plain = text(notAttested);
     expect(plain).toContain(DATA_USE_NOTICE);
-    expect(DATA_USE_NOTICE).toBe('Builder sends model requests (coding plans, task guidance and drafts) to Google Gemini. On a paid key Google logs them for a limited time to detect misuse; on an unpaid key Google may use them to improve its products, and people may read them.');
+    expect(DATA_USE_NOTICE).toBe('Builder sends model requests (coding plans, task guidance, drafts and review reports) to Google Gemini. On a paid key Google logs them for a limited time to detect misuse; on an unpaid key Google may use them to improve its products, and people may read them.');
     // F-01, an older server (no synthetic_data_classes in its view): a synthetic repository's run was
     // sent whole, a linked task's text and Niyantran text included, so the texts name that exception.
     expect(plain).toContain(NOT_ATTESTED_WHOLE_RUN_TEXT);

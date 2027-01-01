@@ -7,6 +7,8 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 
 const WS0 = 'needs the agent runtime (WS0)';
+const RUN_CONTEXT = 'Open a coding run, or a task with a run of its current plan, to use /review.';
+const REVIEW_OFF = "Model reviews are off on this server: the operator's review budget (REVIEW_MODEL_CALL_BUDGET) is 0.";
 
 export async function runCommandsWorkflow({ page, api, click, waitText, textVisible, until, uiBase, token, evidenceDir, results }) {
   // Earlier workflows switch accounts; every step here runs as the registered fixture user.
@@ -86,7 +88,7 @@ export async function runCommandsWorkflow({ page, api, click, waitText, textVisi
   assert.ok(review, 'review is listed for "re"');
   assert.ok(filtered.every((option) => option.name.includes('re') || option.text.toLowerCase().includes('re')), 'the list filters');
   assert.equal(review.disabled, true);
-  assert.ok(review.text.includes(`Unavailable: ${WS0}`), 'the disabled entry carries its reason');
+  assert.ok(review.text.includes(`Unavailable: ${RUN_CONTEXT}`), 'the disabled entry carries its reason');
   // The highlighted option is announced (aria-activedescendant) with its reason.
   for (let index = 0; index < filtered.findIndex((option) => option.name === 'review') + 1; index += 1)
     await page.keyboard.press('ArrowDown');
@@ -94,7 +96,7 @@ export async function runCommandsWorkflow({ page, api, click, waitText, textVisi
     const input = document.querySelector('#command-palette input[role="combobox"]');
     return document.getElementById(input.getAttribute('aria-activedescendant'))?.textContent ?? '';
   });
-  assert.ok(announced.includes(WS0), `the highlighted entry announces its reason (${announced})`);
+  assert.ok(announced.includes(RUN_CONTEXT), `the highlighted entry announces its reason (${announced})`);
   await field('#command-palette input[role="combobox"]', 'zzz-no-such-command');
   await until(() => textVisible('No command matches.'), 'empty filter');
   await page.screenshot({ path: path.join(evidenceDir, 'commands-palette.png') });
@@ -146,8 +148,8 @@ export async function runCommandsWorkflow({ page, api, click, waitText, textVisi
   await waitReason('Backend mode', 'needs WS5');
   await submit('/review focus on parsing');
   await until(
-    () => page.evaluate((reason) => document.querySelector('[data-testid="workspace-command-result"]')?.textContent.includes(reason), WS0),
-    'workspace shows the WS0 reason',
+    () => page.evaluate((reason) => document.querySelector('[data-testid="workspace-command-result"]')?.textContent.includes(reason), RUN_CONTEXT),
+    'workspace shows the run-context reason',
   );
   assert.equal(promptPosts().length, 0, '/review sent no prompt to the model');
   assert.equal(invokes().length, 1);
@@ -161,7 +163,7 @@ export async function runCommandsWorkflow({ page, api, click, waitText, textVisi
   await waitText('Unknown command. Start with a space to send this as text.');
   assert.equal(invokes().length, 1, 'an unknown command is refused in the browser and never sent');
   assert.equal(promptPosts().length, 0);
-  results.push('commands: /review in the Workspace sends no prompt and shows needs the agent runtime (WS0)');
+  results.push('commands: /review in the Workspace sends no prompt and shows that it needs a coding run');
   await submit('scaffold a bounded service');
   await waitText('AI Proposed Code Changes');
   assert.equal(promptPosts().length, 1, 'plain text posts to the model as before');
@@ -178,8 +180,12 @@ export async function runCommandsWorkflow({ page, api, click, waitText, textVisi
   await open(`/tasks/${task.id}`, 'Commands for this task');
   await until(async () => (await commandButton('Start today'))?.disabled === false, 'Start today enabled');
   assert.equal((await commandButton('Stop for today')).disabled, false);
-  for (const label of ['Pause', 'Resume', 'Review', 'Security', 'Audit']) {
+  for (const label of ['Pause', 'Resume']) {
     await waitReason(label, WS0);
+    assert.equal((await commandButton(label)).disabled, true, `${label} is disabled`);
+  }
+  for (const label of ['Review', 'Security', 'Audit']) {
+    await waitReason(label, REVIEW_OFF);
     assert.equal((await commandButton(label)).disabled, true, `${label} is disabled`);
   }
   await waitText('Does not start or end your Niyantran attendance day');
